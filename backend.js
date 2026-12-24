@@ -161,8 +161,9 @@
 
   async function fetchAllData() {
     const sb = requireClient();
-    const [settingsRes, coursesRes, studentsRes, sessionsRes, editorsRes] = await Promise.all([
+    const [settingsRes, deptsRes, coursesRes, studentsRes, sessionsRes, editorsRes] = await Promise.all([
       sb.from('app_settings').select('*').eq('id', 1).maybeSingle(),
+      sb.from('departments').select('name').order('name', { ascending: true }),
       sb.from('courses').select('*').order('code', { ascending: true }),
       sb.from('students').select('*').order('roll', { ascending: true }),
       sb.from('sessions').select('*').order('date', { ascending: true }),
@@ -170,10 +171,13 @@
     ]);
 
     if (settingsRes.error) throw settingsRes.error;
+    if (deptsRes.error && deptsRes.error.code !== '42P01') throw deptsRes.error;
     if (coursesRes.error) throw coursesRes.error;
     if (studentsRes.error) throw studentsRes.error;
     if (sessionsRes.error) throw sessionsRes.error;
     if (editorsRes.error) throw editorsRes.error;
+
+    const departments = (deptsRes.data || []).map((d) => d.name);
 
     const sRow = settingsRes.data;
     const settings = sRow
@@ -247,7 +251,7 @@
       updatedAt: s.updated_at,
     }));
 
-    return { settings, courses, studentsByCourse, courseEditorsByCourse, sessions };
+    return { settings, departments, courses, studentsByCourse, courseEditorsByCourse, sessions };
   }
 
   // ---------------- Mutations ----------------
@@ -264,6 +268,18 @@
       excused_policy: settings.excusedPolicy || 'exclude',
       updated_at: new Date().toISOString(),
     });
+    if (error) throw error;
+  }
+
+  async function addDepartment(name, userId) {
+    const sb = requireClient();
+    const { error } = await sb.from('departments').upsert({ name: String(name).trim(), created_by: userId || null });
+    if (error) throw error;
+  }
+
+  async function removeDepartment(name) {
+    const sb = requireClient();
+    const { error } = await sb.from('departments').delete().eq('name', String(name).trim());
     if (error) throw error;
   }
 
@@ -412,6 +428,11 @@
     if (localState.settings) {
       await saveSettings(localState.settings);
     }
+    if (Array.isArray(localState.departments) && localState.departments.length) {
+      const deptRows = localState.departments.filter(Boolean).map((name) => ({ name: String(name).trim(), created_by: userId || null }));
+      const { error } = await sb.from('departments').upsert(deptRows, { onConflict: 'name' });
+      if (error && error.code !== '42P01') throw error;
+    }
     if (localState.courses?.length) {
       const courseRows = localState.courses.map((c) => ({
         id: c.id,
@@ -500,6 +521,8 @@
     loadUserAccess,
     fetchAllData,
     saveSettings,
+    addDepartment,
+    removeDepartment,
     upsertCourse,
     deleteCourse,
     upsertStudent,

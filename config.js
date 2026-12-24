@@ -9,6 +9,6 @@
    ========================================================== */
 
 window.ROLLCALL_CONFIG = {
-  SUPABASE_URL: '',
-  SUPABASE_ANON_KEY: '',
+  SUPABASE_URL: 'https://yzdkyujlvkinqeomlerq.supabase.co',
+  SUPABASE_ANON_KEY: 'sb_publishable_Pegy-2kqf85Ky-vctzFNrg_YPJJymEA',
 };

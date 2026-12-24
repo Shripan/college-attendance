@@ -1760,6 +1760,9 @@
       if (remote.settings) {
         state.settings = { ...state.settings, ...remote.settings, theme: state.settings.theme };
       }
+      if (Array.isArray(remote.departments) && remote.departments.length) {
+        state.departments = remote.departments;
+      }
       state.courses = remote.courses;
       state.studentsByCourse = remote.studentsByCourse;
       state.courseEditorsByCourse = remote.courseEditorsByCourse;
@@ -1879,7 +1882,7 @@
       }
       renderCoursesView();
     });
-    $('#addDeptForm').addEventListener('submit', (e) => {
+    $('#addDeptForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!isFaculty()) { toast('Faculty only.', 'error'); return; }
       const name = $('#newDeptInput').value.trim();
@@ -1889,6 +1892,14 @@
         toast('This department already exists.', 'error');
         return;
       }
+      if (isCloud()) {
+        try {
+          await backend.addDepartment(name, auth.user?.id);
+        } catch (err) {
+          toast(`Failed to add department: ${err.message || err}`, 'error');
+          return;
+        }
+      }
       state.departments.push(name);
       saveState(state);
       $('#newDeptInput').value = '';
@@ -1896,10 +1907,18 @@
       renderSettings();
       toast(`Added department "${name}".`, 'success');
     });
-    $('#deptChipsContainer').addEventListener('click', (e) => {
+    $('#deptChipsContainer').addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-remove-dept]');
       if (!btn || !isFaculty()) return;
       const target = btn.dataset.removeDept;
+      if (isCloud()) {
+        try {
+          await backend.removeDepartment(target);
+        } catch (err) {
+          toast(`Failed to remove department: ${err.message || err}`, 'error');
+          return;
+        }
+      }
       state.departments = (state.departments || []).filter((d) => d !== target);
       saveState(state);
       syncDepartmentControls();
