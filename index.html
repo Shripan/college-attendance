@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RollCall — College Classroom Attendance</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <!-- Mobile Sidebar Backdrop -->
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+    <!-- Left Navigation Sidebar -->
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 11l3 3L22 4" />
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">RollCall</span>
+          <span class="brand-sub" id="sidebarInstitution">Faculty Portal</span>
+        </div>
+        <button class="icon-btn sidebar-close-btn" id="sidebarCloseBtn" aria-label="Close navigation">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-group-label">Overview</div>
+        <button class="nav-item active" data-view="dashboard">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+          <span>Dashboard</span>
+        </button>
+        <button class="nav-item" data-view="take">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>
+          <span>Take Attendance</span>
+        </button>
+
+        <div class="nav-group-label">Records</div>
+        <button class="nav-item" data-view="register">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>
+          <span>Register &amp; History</span>
+        </button>
+        <button class="nav-item" data-view="courses">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+          <span>Courses &amp; Students</span>
+        </button>
+        <button class="nav-item" data-view="faculty">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>Faculty &amp; Subjects</span>
+        </button>
+        <button class="nav-item" data-view="reports">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          <span>Reports &amp; Export</span>
+        </button>
+
+        <div class="nav-group-label">System</div>
+        <button class="nav-item" data-view="settings">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="account-card" id="accountCard">
+          <div class="account-top">
+            <span class="cloud-dot" id="cloudStatusDot" title="Storage mode"></span>
+            <span class="cloud-label" id="cloudStatusLabel">Local Mode</span>
+            <span class="role-badge hidden" id="sidebarRoleBadge">Faculty</span>
+          </div>
+          <div class="account-email hidden" id="accountEmailText"></div>
+          <div class="account-actions">
+            <button class="btn btn-secondary btn-sm full-w" id="authActionBtn">Connect / Sign In</button>
+          </div>
+        </div>
+        <div class="term-card">
+          <div class="term-card-label">Academic Term</div>
+          <div class="term-card-value" id="sidebarTerm">Fall 2026</div>
+          <div class="term-card-meta" id="sidebarDept">Computer Science</div>
+        </div>
+        <div class="demo-note" id="demoDataNote">Demo data saved locally in your browser.</div>
+      </div>
+    </aside>
+
+    <!-- Main Content Column -->
+    <div class="main-wrap">
+      <!-- Top Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn menu-toggle" id="menuToggleBtn" aria-label="Open navigation">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+          </button>
+          <div>
+            <h1 class="page-title" id="pageTitle">Dashboard</h1>
+            <p class="page-subtitle" id="pageSubtitle">Overview of classroom attendance and alerts</p>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <button class="icon-btn hidden" id="cloudSyncBtn" title="Sync with cloud database" aria-label="Sync with cloud database">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          </button>
+          <div class="course-quick-wrap" title="Active course">
+            <label for="globalCourseSelect" class="sr-only">Active course</label>
+            <select id="globalCourseSelect" class="select-control compact"></select>
+          </div>
+          <button class="icon-btn" id="themeToggleBtn" title="Toggle light/dark theme" aria-label="Toggle theme">
+            <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+          <button class="btn btn-primary" id="quickTakeBtn">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            <span>Take Attendance</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Workspace -->
+      <main class="content" id="mainContent">
+        <!-- Cloud Sign-in / Read-only Notice Banner -->
+        <div class="access-banner hidden" id="accessBanner"></div>
+
+        <!-- VIEW: DASHBOARD -->
+        <section class="view active" id="view-dashboard" aria-label="Dashboard">
+          <div class="kpi-grid" id="dashboardKpis"></div>
+
+          <div class="dashboard-grid">
+            <div class="card span-2">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Attendance Trend</h2>
+                  <p class="card-subtitle">Recent lecture sessions across selected or all courses</p>
+                </div>
+                <div class="segmented" id="trendScopeToggle" role="tablist">
+                  <button class="seg-btn active" data-scope="all">All Courses</button>
+                  <button class="seg-btn" data-scope="active">Active Course</button>
+                </div>
+              </div>
+              <div class="chart-container" id="trendChartContainer"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Course Breakdown</h2>
+                  <p class="card-subtitle">Average attendance rate per course</p>
+                </div>
+              </div>
+              <div class="course-bars" id="courseBreakdownList"></div>
+            </div>
+          </div>
+
+          <div class="dashboard-grid">
+            <div class="card span-2">
+              <div class="card-header wrap">
+                <div>
+                  <h2 class="card-title">Today's Classes</h2>
+                  <p class="card-subtitle" id="todayDateLabel">Schedule and session status</p>
+                </div>
+                <div class="toolbar-right">
+                  <select id="dashDeptFilter" class="select-control compact" aria-label="Filter classes by department">
+                    <option value="all">All Departments</option>
+                  </select>
+                  <button class="btn btn-ghost btn-sm" data-goto="courses">Manage Courses</button>
+                </div>
+              </div>
+              <div class="schedule-grid" id="todayClassesGrid"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Shortage Watchlist</h2>
+                  <p class="card-subtitle" id="watchlistSubtitle">Students below required threshold</p>
+                </div>
+                <span class="badge badge-danger" id="watchlistCountBadge">0</span>
+              </div>
+              <div class="watchlist" id="watchlistContainer"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: TAKE ATTENDANCE -->
+        <section class="view" id="view-take" aria-label="Take Attendance">
+          <div class="card session-meta-card">
+            <div class="session-meta-grid take-meta-5">
+              <div class="field">
+                <label for="takeDeptSelect">Department</label>
+                <select id="takeDeptSelect" class="select-control">
+                  <option value="all">All Departments</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="takeCourseSelect">Course</label>
+                <select id="takeCourseSelect" class="select-control"></select>
+              </div>
+              <div class="field">
+                <label for="takeDateInput">Date</label>
+                <input type="date" id="takeDateInput" class="input-control" />
+              </div>
+              <div class="field">
+                <label for="takeSlotSelect">Session / Period</label>
+                <select id="takeSlotSelect" class="select-control">
+                  <option value="Lecture 1 (09:00)">Lecture 1 (09:00)</option>
+                  <option value="Lecture 2 (10:15)">Lecture 2 (10:15)</option>
+                  <option value="Lecture 3 (11:30)">Lecture 3 (11:30)</option>
+                  <option value="Lecture 4 (14:00)">Lecture 4 (14:00)</option>
+                  <option value="Lab Session (15:30)">Lab Session (15:30)</option>
+                  <option value="Tutorial">Tutorial</option>
+                  <option value="Extra Class">Extra Class</option>
+                </select>
+              </div>
+              <div class="field field-topic">
+                <label for="takeTopicInput">Lecture Topic / Notes</label>
+                <input type="text" id="takeTopicInput" class="input-control" placeholder="e.g., Dijkstra's Algorithm" />
+              </div>
+            </div>
+            <div class="session-status-banner" id="sessionStatusBanner"></div>
+          </div>
+
+          <div class="card take-sheet-card">
+            <div class="toolbar">
+              <div class="toolbar-left">
+                <div class="search-box">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                  <input type="search" id="takeSearchInput" placeholder="Search name or roll no..." />
+                </div>
+                <div class="filter-pills" id="takeStatusFilters">
+                  <button class="pill active" data-filter="all">All</button>
+                  <button class="pill" data-filter="U">Unmarked</button>
+                  <button class="pill" data-filter="P">Present</button>
+                  <button class="pill" data-filter="A">Absent</button>
+                  <button class="pill" data-filter="L">Late</button>
+                  <button class="pill" data-filter="E">Excused</button>
+                </div>
+              </div>
+              <div class="toolbar-right">
+                <select id="takeSortSelect" class="select-control compact" aria-label="Sort students">
+                  <option value="roll">Sort: Roll No.</option>
+                  <option value="name">Sort: Name (A–Z)</option>
+                  <option value="rate-asc">Sort: Attendance % (Low)</option>
+                  <option value="rate-desc">Sort: Attendance % (High)</option>
+                </select>
+                <button class="btn btn-secondary btn-sm" id="markAllPresentBtn" title="Mark all visible students Present">All Present</button>
+                <button class="btn btn-secondary btn-sm" id="markAllAbsentBtn" title="Mark all visible students Absent">All Absent</button>
+                <button class="btn btn-secondary btn-sm" id="focusRollCallBtn" title="Step through students one-by-one with keyboard shortcuts">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+                  <span>Roll-Call Mode</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="keyboard-hint">
+              Shortcuts: <kbd>P</kbd> Present <kbd>A</kbd> Absent <kbd>L</kbd> Late <kbd>E</kbd> Excused · <kbd>↑</kbd>/<kbd>↓</kbd> or <kbd>J</kbd>/<kbd>K</kbd> navigate row · <kbd>Ctrl</kbd>+<kbd>S</kbd> save session
+            </div>
+
+            <div class="table-wrap">
+              <table class="attendance-table" id="takeAttendanceTable">
+                <thead>
+                  <tr>
+                    <th class="col-roll">Roll No.</th>
+                    <th>Student</th>
+                    <th class="col-rate">Overall %</th>
+                    <th class="col-status">Attendance Status</th>
+                    <th class="col-note">Remarks</th>
+                  </tr>
+                </thead>
+                <tbody id="takeAttendanceBody"></tbody>
+              </table>
+            </div>
+
+            <div class="empty-state hidden" id="takeEmptyState"></div>
+          </div>
+
+          <!-- Sticky Live Tally & Save Bar -->
+          <div class="sticky-tally-bar" id="stickyTallyBar">
+            <div class="tally-stats">
+              <div class="tally-chip present"><span>Present</span><strong id="tallyP">0</strong></div>
+              <div class="tally-chip absent"><span>Absent</span><strong id="tallyA">0</strong></div>
+              <div class="tally-chip late"><span>Late</span><strong id="tallyL">0</strong></div>
+              <div class="tally-chip excused"><span>Excused</span><strong id="tallyE">0</strong></div>
+              <div class="tally-chip unmarked"><span>Unmarked</span><strong id="tallyU">0</strong></div>
+              <div class="tally-rate">
+                <span>Session Rate</span>
+                <strong id="tallyRate">—</strong>
+              </div>
+            </div>
+            <div class="tally-actions">
+              <span class="unsaved-indicator hidden" id="unsavedIndicator">Unsaved changes</span>
+              <button class="btn btn-secondary" id="clearMarksBtn">Reset Marks</button>
+              <button class="btn btn-primary" id="saveSessionBtn">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                <span id="saveSessionLabel">Save Attendance</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: REGISTER & HISTORY -->
+        <section class="view" id="view-register" aria-label="Register and History">
+          <div class="card">
+            <div class="card-header wrap">
+              <div>
+                <h2 class="card-title" id="registerTitle">Attendance Register</h2>
+                <p class="card-subtitle">Click any cell to cycle status (P → A → L → E). Click a date header to edit that full session.</p>
+              </div>
+              <div class="toolbar-right">
+                <select id="registerCourseSelect" class="select-control compact"></select>
+                <div class="segmented" id="registerViewToggle">
+                  <button class="seg-btn active" data-subview="matrix">Matrix Grid</button>
+                  <button class="seg-btn" data-subview="sessions">Session Log</button>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="exportRegisterCsvBtn">Export CSV</button>
+              </div>
+            </div>
+
+            <div class="matrix-legend">
+              <span><i class="dot p"></i> P = Present</span>
+              <span><i class="dot a"></i> A = Absent</span>
+              <span><i class="dot l"></i> L = Late</span>
+              <span><i class="dot e"></i> E = Excused</span>
+              <span><i class="dot u"></i> — = Unmarked</span>
+            </div>
+
+            <div id="registerMatrixContainer" class="matrix-wrap"></div>
+            <div id="registerSessionsContainer" class="sessions-list hidden"></div>
+          </div>
+        </section>
+
+        <!-- VIEW: COURSES & STUDENTS -->
+        <section class="view" id="view-courses" aria-label="Courses and Students">
+          <div class="courses-layout">
+            <div class="card">
+              <div class="card-header wrap">
+                <div>
+                  <h2 class="card-title">Courses</h2>
+                  <p class="card-subtitle">Select a course to manage its student roster</p>
+                </div>
+                <div class="toolbar-right">
+                  <select id="coursesDeptFilter" class="select-control compact" aria-label="Filter courses by department">
+                    <option value="all">All Departments</option>
+                  </select>
+                  <button class="btn btn-primary btn-sm" id="addCourseBtn">+ Add Course</button>
+                </div>
+              </div>
+              <div class="course-list" id="courseManageList"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header wrap">
+                <div>
+                  <h2 class="card-title" id="rosterTitle">Student Roster</h2>
+                  <p class="card-subtitle" id="rosterSubtitle">Select a course on the left</p>
+                </div>
+                <div class="toolbar-right">
+                  <button class="btn btn-secondary btn-sm hidden" id="manageCrsBtn">Manage Class CRs</button>
+                  <button class="btn btn-secondary btn-sm" id="bulkImportBtn">Bulk Import CSV</button>
+                  <button class="btn btn-primary btn-sm" id="addStudentBtn">+ Add Student</button>
+                </div>
+              </div>
+              <div class="toolbar compact-toolbar">
+                <div class="search-box">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                  <input type="search" id="rosterSearchInput" placeholder="Filter students by roll no., name, or email..." />
+                </div>
+                <span class="muted-meta" id="rosterCountLabel">0 students</span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Roll No.</th>
+                      <th>Student Name</th>
+                      <th>Email</th>
+                      <th>Attended</th>
+                      <th>Status</th>
+                      <th class="text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="rosterTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: FACULTY & SUBJECTS -->
+        <section class="view" id="view-faculty" aria-label="Faculty and Subjects">
+          <div class="card">
+            <div class="card-header wrap">
+              <div>
+                <h2 class="card-title">Faculty &amp; Assigned Subjects</h2>
+                <p class="card-subtitle">View every faculty member alongside the subjects, semesters, and Class CRs they teach</p>
+              </div>
+              <div class="toolbar-right">
+                <div class="search-box" style="min-width:220px;">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                  <input type="search" id="facultySearchInput" placeholder="Search faculty or subject..." />
+                </div>
+                <select id="facultyDeptFilter" class="select-control compact" aria-label="Filter faculty by department">
+                  <option value="all">All Departments</option>
+                </select>
+                <button class="btn btn-primary btn-sm" id="facultyAddCourseBtn">+ Assign Subject</button>
+              </div>
+            </div>
+            <div class="faculty-grid" id="facultyDirectoryGrid"></div>
+          </div>
+        </section>
+
+        <!-- VIEW: REPORTS & EXPORT -->
+        <section class="view" id="view-reports" aria-label="Reports and Export">
+          <div class="card no-print">
+            <div class="card-header wrap">
+              <div>
+                <h2 class="card-title">Reports &amp; Export Center</h2>
+                <p class="card-subtitle">Generate printable official college sheets, CSV registers, or JSON backups</p>
+              </div>
+              <div class="toolbar-right">
+                <select id="reportCourseSelect" class="select-control compact"></select>
+                <button class="btn btn-secondary btn-sm" id="exportSummaryCsvBtn">Download CSV</button>
+                <button class="btn btn-primary btn-sm" id="printReportBtn">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+                  <span>Print Official Sheet</span>
+                </button>
+              </div>
+            </div>
+            <div class="report-filters">
+              <div class="field">
+                <label for="reportFromDate">From Date</label>
+                <input type="date" id="reportFromDate" class="input-control" />
+              </div>
+              <div class="field">
+                <label for="reportToDate">To Date</label>
+                <input type="date" id="reportToDate" class="input-control" />
+              </div>
+              <div class="field">
+                <label for="reportFilterStatus">Eligibility Filter</label>
+                <select id="reportFilterStatus" class="select-control">
+                  <option value="all">All Students</option>
+                  <option value="shortage">Below Threshold (Shortage)</option>
+                  <option value="warning">Warning Zone (Threshold to +10%)</option>
+                  <option value="eligible">Eligible</option>
+                </select>
+              </div>
+              <div class="field field-end">
+                <button class="btn btn-ghost" id="clearReportFiltersBtn">Clear Filters</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Printable Report Sheet -->
+          <div class="card print-sheet" id="printableReportArea">
+            <div class="print-header">
+              <div class="print-college" id="reportCollegeName">Apex Institute of Technology</div>
+              <div class="print-doc-title">Official Classroom Attendance Summary Report</div>
+              <div class="print-meta-grid" id="reportMetaGrid"></div>
+            </div>
+            <div class="report-summary-strip" id="reportSummaryStrip"></div>
+            <div class="table-wrap">
+              <table class="data-table report-table">
+                <thead>
+                  <tr>
+                    <th>Roll No.</th>
+                    <th>Student Name</th>
+                    <th class="text-center">Present</th>
+                    <th class="text-center">Late</th>
+                    <th class="text-center">Excused</th>
+                    <th class="text-center">Absent</th>
+                    <th class="text-center">Total Classes</th>
+                    <th class="text-center">Attendance %</th>
+                    <th>Eligibility</th>
+                  </tr>
+                </thead>
+                <tbody id="reportTableBody"></tbody>
+              </table>
+            </div>
+            <div class="print-signatures">
+              <div><div class="sig-line"></div><span>Course Instructor</span></div>
+              <div><div class="sig-line"></div><span>Head of Department</span></div>
+              <div><div class="sig-line"></div><span>Date &amp; Official Seal</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: SETTINGS -->
+        <section class="view" id="view-settings" aria-label="Settings">
+          <div class="settings-grid">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Institution &amp; Attendance Rules</h2>
+                  <p class="card-subtitle">Customize headers and how attendance percentages are calculated</p>
+                </div>
+              </div>
+              <form id="settingsForm" class="form-stack">
+                <div class="field">
+                  <label for="settingInstitution">College / University Name</label>
+                  <input type="text" id="settingInstitution" class="input-control" required />
+                </div>
+                <div class="form-row-2">
+                  <div class="field">
+                    <label for="settingDepartment">Department</label>
+                    <input type="text" id="settingDepartment" class="input-control" list="departmentOptions" />
+                  </div>
+                  <div class="field">
+                    <label for="settingTerm">Academic Term / Semester</label>
+                    <input type="text" id="settingTerm" class="input-control" />
+                  </div>
+                </div>
+                <div class="form-row-2">
+                  <div class="field">
+                    <label for="settingInstructor">Faculty / Instructor Name</label>
+                    <input type="text" id="settingInstructor" class="input-control" />
+                  </div>
+                  <div class="field">
+                    <label for="settingThreshold">Default Minimum Attendance (%)</label>
+                    <input type="number" id="settingThreshold" class="input-control" min="1" max="100" step="1" />
+                  </div>
+                </div>
+                <div class="form-row-2">
+                  <div class="field">
+                    <label for="settingLateWeight">How should "Late" be counted?</label>
+                    <select id="settingLateWeight" class="select-control">
+                      <option value="1">Full credit (1.0 — same as Present)</option>
+                      <option value="0.5">Half credit (0.5)</option>
+                      <option value="0">Zero credit (0.0 — same as Absent)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="settingExcusedPolicy">How should "Excused" be handled?</label>
+                    <select id="settingExcusedPolicy" class="select-control">
+                      <option value="exclude">Exclude from total denominator</option>
+                      <option value="present">Count as Present</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary">Save Settings</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Cloud Database (Supabase)</h2>
+                  <p class="card-subtitle" id="cloudCardSubtitle">Connect Postgres + Auth so Faculty &amp; Class CRs sync across devices</p>
+                </div>
+                <span class="badge badge-neutral" id="cloudConnBadge">Local Mode</span>
+              </div>
+              <form id="cloudConfigForm" class="form-stack">
+                <div class="field">
+                  <label for="cfgSupabaseUrl">Supabase Project URL</label>
+                  <input type="url" id="cfgSupabaseUrl" class="input-control" placeholder="https://your-project.supabase.co" />
+                </div>
+                <div class="field">
+                  <label for="cfgSupabaseKey">Supabase Anon / Publishable Key</label>
+                  <input type="password" id="cfgSupabaseKey" class="input-control" placeholder="eyJhbGciOi... (never use service_role key)" />
+                </div>
+                <div class="form-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+                  <button type="button" class="btn btn-secondary btn-sm hidden" id="pushLocalToCloudBtn">Push Local Data to Cloud</button>
+                  <div style="display:flex;gap:8px;margin-left:auto;">
+                    <button type="button" class="btn btn-ghost btn-sm" id="disconnectCloudBtn">Disconnect</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Save &amp; Connect</button>
+                  </div>
+                </div>
+              </form>
+              <p class="demo-note" style="margin-top:12px;">
+                For team deployments, paste these keys in <code>config.js</code> and run <code>supabase/schema.sql</code> in Supabase SQL Editor. See <code>supabase/SETUP.md</code> for the 5-minute guide.
+              </p>
+            </div>
+
+            <div class="card hidden" id="adminRolesCard" style="grid-column: 1 / -1;">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">User Role Management (Admin)</h2>
+                  <p class="card-subtitle">Promote signed-up teachers to <strong>Faculty</strong>. To assign a <strong>Class CR</strong> for a specific course, use Courses &amp; Students → Manage Class CRs.</p>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="refreshProfilesBtn">Refresh Users</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Email</th>
+                      <th>Role</th>
+                      <th class="text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="adminProfilesBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Departments</h2>
+                  <p class="card-subtitle">Add or remove college departments available across Courses, Attendance &amp; CRs</p>
+                </div>
+              </div>
+              <form id="addDeptForm" class="dept-add-row">
+                <input type="text" id="newDeptInput" class="input-control" placeholder="e.g., Artificial Intelligence &amp; Data Science" required />
+                <button type="submit" class="btn btn-primary btn-sm">+ Add Department</button>
+              </form>
+              <div class="dept-chips-wrap" id="deptChipsContainer"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Data Backup &amp; Management</h2>
+                  <p class="card-subtitle">Export backups or manage local browser storage</p>
+                </div>
+              </div>
+              <div class="data-action-list">
+                <div class="data-action-item">
+                  <div>
+                    <strong>Export JSON Backup</strong>
+                    <p>Download all courses, students, sessions, and settings to a file.</p>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" id="exportJsonBtn">Export Backup</button>
+                </div>
+                <div class="data-action-item">
+                  <div>
+                    <strong>Restore from JSON Backup</strong>
+                    <p>Import a previously exported RollCall backup file.</p>
+                  </div>
+                  <label class="btn btn-secondary btn-sm file-btn">
+                    Import Backup
+                    <input type="file" id="importJsonInput" accept=".json,application/json" hidden />
+                  </label>
+                </div>
+                <div class="data-action-item">
+                  <div>
+                    <strong>Reset Demo Data</strong>
+                    <p>Restore the pre-loaded sample courses, students, and attendance history.</p>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" id="resetDemoBtn">Reset Demo</button>
+                </div>
+                <div class="data-action-item danger-zone">
+                  <div>
+                    <strong>Clear All Data</strong>
+                    <p>Permanently remove all courses, students, and attendance records from this browser.</p>
+                  </div>
+                  <button class="btn btn-danger btn-sm" id="clearAllDataBtn">Clear Everything</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- MODAL: Add / Edit Course -->
+  <div class="modal-overlay hidden" id="courseModal" role="dialog" aria-modal="true" aria-labelledby="courseModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="courseModalTitle">Add New Course</h3>
+        <button class="icon-btn modal-close" data-close="courseModal" aria-label="Close">&times;</button>
+      </div>
+      <form id="courseForm" class="modal-body form-stack">
+        <input type="hidden" id="courseEditId" />
+        <div class="form-row-2">
+          <div class="field">
+            <label for="courseCodeInput">Course Code *</label>
+            <input type="text" id="courseCodeInput" class="input-control" placeholder="CS-301" required />
+          </div>
+          <div class="field">
+            <label for="courseSemesterInput">Semester *</label>
+            <select id="courseSemesterInput" class="select-control" required>
+              <option value="Sem 1">Semester 1</option>
+              <option value="Sem 2">Semester 2</option>
+              <option value="Sem 3">Semester 3</option>
+              <option value="Sem 4">Semester 4</option>
+              <option value="Sem 5" selected>Semester 5</option>
+              <option value="Sem 6">Semester 6</option>
+              <option value="Sem 7">Semester 7</option>
+              <option value="Sem 8">Semester 8</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="courseTitleInput">Course Title *</label>
+          <input type="text" id="courseTitleInput" class="input-control" placeholder="Data Structures & Algorithms" required />
+        </div>
+        <div class="field">
+          <label for="courseDeptInput">Department *</label>
+          <input type="text" id="courseDeptInput" class="input-control" list="departmentOptions" placeholder="Computer Science & Engineering" required />
+        </div>
+        <div class="form-row-2">
+          <div class="field">
+            <label for="courseFacultyInput">Assigned Faculty Name *</label>
+            <input type="text" id="courseFacultyInput" class="input-control" list="facultyOptions" placeholder="Dr. Ananya Kulkarni" required />
+          </div>
+          <div class="field">
+            <label for="courseFacultyEmailInput">Faculty Email</label>
+            <input type="email" id="courseFacultyEmailInput" class="input-control" placeholder="faculty@college.edu" />
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="field">
+            <label for="courseRoomInput">Classroom / Lab</label>
+            <input type="text" id="courseRoomInput" class="input-control" placeholder="Room 304, Block B" />
+          </div>
+          <div class="field">
+            <label for="courseThresholdInput">Min. Attendance (%)</label>
+            <input type="number" id="courseThresholdInput" class="input-control" min="1" max="100" value="75" />
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="field">
+            <label for="courseScheduleInput">Schedule</label>
+            <input type="text" id="courseScheduleInput" class="input-control" placeholder="Mon, Wed, Fri · 09:00" />
+          </div>
+          <div class="field">
+            <label for="courseCreditsInput">Credits</label>
+            <input type="number" id="courseCreditsInput" class="input-control" min="1" max="10" value="4" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close="courseModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Course</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Add / Edit Student -->
+  <div class="modal-overlay hidden" id="studentModal" role="dialog" aria-modal="true" aria-labelledby="studentModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="studentModalTitle">Add Student</h3>
+        <button class="icon-btn modal-close" data-close="studentModal" aria-label="Close">&times;</button>
+      </div>
+      <form id="studentForm" class="modal-body form-stack">
+        <input type="hidden" id="studentEditId" />
+        <div class="form-row-2">
+          <div class="field">
+            <label for="studentRollInput">Roll Number / ID *</label>
+            <input type="text" id="studentRollInput" class="input-control" placeholder="CS26001" required />
+          </div>
+          <div class="field">
+            <label for="studentYearInput">Semester</label>
+            <input type="text" id="studentYearInput" class="input-control" list="semesterOptions" placeholder="Sem 5" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="studentNameInput">Full Name *</label>
+          <input type="text" id="studentNameInput" class="input-control" placeholder="Aarav Sharma" required />
+        </div>
+        <div class="field">
+          <label for="studentEmailInput">College Email</label>
+          <input type="email" id="studentEmailInput" class="input-control" placeholder="aarav.sharma@college.edu" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close="studentModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Student</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Bulk Import Students -->
+  <div class="modal-overlay hidden" id="bulkImportModal" role="dialog" aria-modal="true" aria-labelledby="bulkImportTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3 id="bulkImportTitle">Bulk Import Students</h3>
+        <button class="icon-btn modal-close" data-close="bulkImportModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body form-stack">
+        <p class="muted-meta">Paste one student per line as <code>Roll No, Full Name, Email</code> (email optional), or upload a CSV file. Duplicate roll numbers in this course will be skipped.</p>
+        <div class="toolbar-left">
+          <label class="btn btn-secondary btn-sm file-btn">
+            Upload CSV File
+            <input type="file" id="bulkCsvFileInput" accept=".csv,text/csv,text/plain" hidden />
+          </label>
+        </div>
+        <div class="field">
+          <label for="bulkCsvTextarea">Student List</label>
+          <textarea id="bulkCsvTextarea" class="textarea-control" rows="8" placeholder="CS26021, Maya Patel, maya.patel@college.edu&#10;CS26022, Ethan Brooks, ethan.brooks@college.edu&#10;CS26023, Sofia Hernandez"></textarea>
+        </div>
+        <div class="import-preview" id="bulkImportPreview"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close="bulkImportModal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="confirmBulkImportBtn">Import Students</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Quick Roll-Call Focus Mode -->
+  <div class="modal-overlay hidden" id="focusModal" role="dialog" aria-modal="true" aria-labelledby="focusModalTitle">
+    <div class="modal-card modal-focus">
+      <div class="modal-header">
+        <div>
+          <h3 id="focusModalTitle">Quick Roll-Call Mode</h3>
+          <p class="muted-meta" id="focusMetaText">Student 1 of 20</p>
+        </div>
+        <button class="icon-btn modal-close" data-close="focusModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="focus-progress-track">
+        <div class="focus-progress-fill" id="focusProgressFill"></div>
+      </div>
+      <div class="modal-body focus-body">
+        <div class="focus-roll-badge" id="focusRoll">CS26001</div>
+        <h2 class="focus-name" id="focusName">Student Name</h2>
+        <div class="focus-stats" id="focusStats">Current attendance: 90%</div>
+        <div class="focus-actions">
+          <button class="focus-btn present" data-status="P"><kbd>P</kbd><span>Present</span></button>
+          <button class="focus-btn absent" data-status="A"><kbd>A</kbd><span>Absent</span></button>
+          <button class="focus-btn late" data-status="L"><kbd>L</kbd><span>Late</span></button>
+          <button class="focus-btn excused" data-status="E"><kbd>E</kbd><span>Excused</span></button>
+        </div>
+        <div class="focus-nav">
+          <button class="btn btn-ghost btn-sm" id="focusPrevBtn">← Previous</button>
+          <span class="muted-meta">Press P / A / L / E to mark &amp; advance</span>
+          <button class="btn btn-ghost btn-sm" id="focusNextBtn">Skip →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Sign In / Sign Up (Cloud Mode) -->
+  <div class="modal-overlay hidden" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="authModalTitle">Sign In to RollCall Cloud</h3>
+        <button class="icon-btn modal-close" data-close="authModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body form-stack">
+        <div class="segmented" id="authModeToggle" style="align-self:flex-start;">
+          <button type="button" class="seg-btn active" data-auth-mode="signin">Sign In</button>
+          <button type="button" class="seg-btn" data-auth-mode="signup">Create Account</button>
+        </div>
+        <div id="authUnconfiguredNotice" class="session-status-banner new hidden">
+          <span>No Supabase project connected yet. Add your URL &amp; anon key in <strong>Settings → Cloud Database</strong> or <code>config.js</code>.</span>
+        </div>
+        <div id="authErrorBox" class="auth-error hidden"></div>
+        <div id="authSuccessBox" class="auth-success hidden"></div>
+        <form id="authForm" class="form-stack">
+          <div class="field hidden" id="authNameField">
+            <label for="authNameInput">Full Name</label>
+            <input type="text" id="authNameInput" class="input-control" placeholder="Dr. Ananya Kulkarni" />
+          </div>
+          <div class="field">
+            <label for="authEmailInput">College Email</label>
+            <input type="email" id="authEmailInput" class="input-control" placeholder="faculty@college.edu" required />
+          </div>
+          <div class="field">
+            <label for="authPasswordInput">Password</label>
+            <input type="password" id="authPasswordInput" class="input-control" placeholder="Minimum 6 characters" minlength="6" required />
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn btn-secondary" data-close="authModal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="authSubmitBtn">Sign In</button>
+          </div>
+        </form>
+        <p class="muted-meta" style="font-size:11.5px;">
+          New accounts start as <strong>Student (Read-Only)</strong>. Only an Admin can grant <strong>Faculty</strong> access, and Faculty assign <strong>Class CRs</strong> per course.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Manage Class CRs for Course -->
+  <div class="modal-overlay hidden" id="crModal" role="dialog" aria-modal="true" aria-labelledby="crModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="crModalTitle">Manage Class CRs by Department</h3>
+          <p class="muted-meta" id="crModalSubtitle">Assigned CRs can take and edit attendance only for this course.</p>
+        </div>
+        <button class="icon-btn modal-close" data-close="crModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body form-stack">
+        <form id="addCrForm" class="cr-add-grid">
+          <div class="field">
+            <label for="crDeptInput">Department *</label>
+            <input type="text" id="crDeptInput" class="input-control" list="departmentOptions" placeholder="Computer Science & Engineering" required />
+          </div>
+          <div class="field">
+            <label for="crSemesterInput">Semester *</label>
+            <select id="crSemesterInput" class="select-control" required>
+              <option value="Sem 1">Semester 1</option>
+              <option value="Sem 2">Semester 2</option>
+              <option value="Sem 3">Semester 3</option>
+              <option value="Sem 4">Semester 4</option>
+              <option value="Sem 5" selected>Semester 5</option>
+              <option value="Sem 6">Semester 6</option>
+              <option value="Sem 7">Semester 7</option>
+              <option value="Sem 8">Semester 8</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="crNameInput">CR Full Name *</label>
+            <input type="text" id="crNameInput" class="input-control" placeholder="Rohan Verma" required />
+          </div>
+          <div class="field">
+            <label for="crEmailInput">CR College Email *</label>
+            <input type="email" id="crEmailInput" class="input-control" placeholder="rohan.verma@college.edu" required />
+          </div>
+          <div class="field field-end">
+            <button type="submit" class="btn btn-primary">Add Class CR</button>
+          </div>
+        </form>
+        <div class="cr-filter-bar">
+          <span class="muted-meta" id="crCountLabel">0 CRs assigned</span>
+          <select id="crDeptFilter" class="select-control compact" aria-label="Filter CRs by department">
+            <option value="all">All Departments</option>
+          </select>
+        </div>
+        <div class="cr-list" id="crListContainer"></div>
+        <p class="muted-meta" style="font-size:11.5px;">
+          CRs cannot delete past sessions, edit course rosters, or change institution settings. When connected to Supabase, permissions are enforced via Row Level Security matching the CR's verified email.
+        </p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close="crModal">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dynamic Faculty Name Suggestions -->
+  <datalist id="facultyOptions"></datalist>
+
+  <!-- Shared Semester Suggestions -->
+  <datalist id="semesterOptions">
+    <option value="Sem 1"></option>
+    <option value="Sem 2"></option>
+    <option value="Sem 3"></option>
+    <option value="Sem 4"></option>
+    <option value="Sem 5"></option>
+    <option value="Sem 6"></option>
+    <option value="Sem 7"></option>
+    <option value="Sem 8"></option>
+  </datalist>
+
+  <!-- Shared Department Suggestions -->
+  <datalist id="departmentOptions">
+    <option value="Computer Science &amp; Engineering"></option>
+    <option value="Information Technology"></option>
+    <option value="Electronics &amp; Communication"></option>
+    <option value="Electrical Engineering"></option>
+    <option value="Mechanical Engineering"></option>
+    <option value="Civil Engineering"></option>
+    <option value="Data Science &amp; AI"></option>
+    <option value="Mathematics &amp; Humanities"></option>
+    <option value="Business Administration"></option>
+  </datalist>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script src="data.js"></script>
+  <script src="backend.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

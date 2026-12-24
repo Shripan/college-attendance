@@ -1,0 +1,2725 @@
+/* ==========================================================
+   RollCall — College Classroom Attendance Application Logic
+   ========================================================== */
+
+(function () {
+  'use strict';
+
+  const VIEW_META = {
+    dashboard: { title: 'Dashboard', subtitle: 'Overview of classroom attendance, trends, and shortage alerts' },
+    take: { title: 'Take Attendance', subtitle: 'Mark student presence for a lecture, lab, or tutorial session' },
+    register: { title: 'Register & History', subtitle: 'Complete attendance matrix grid and past session log' },
+    courses: { title: 'Courses & Students', subtitle: 'Manage subjects, departments, and student rosters' },
+    faculty: { title: 'Faculty & Subjects', subtitle: 'Faculty directory grouped with their assigned subjects and CRs' },
+    reports: { title: 'Reports & Export', subtitle: 'Official printable sheets and downloadable CSV summaries' },
+    settings: { title: 'Settings', subtitle: 'Institution headers, attendance policies, and local backups' },
+  };
+
+  const DEFAULT_DEPARTMENTS = [
+    'Computer Science & Engineering',
+    'Information Technology',
+    'Electronics & Communication',
+    'Electrical Engineering',
+    'Mechanical Engineering',
+    'Civil Engineering',
+    'Data Science & AI',
+    'Mathematics & Humanities',
+    'Business Administration',
+  ];
+
+  let state = loadState();
+  if (!state.courseEditorsByCourse) state.courseEditorsByCourse = {};
+  if (!Array.isArray(state.departments)) state.departments = [...DEFAULT_DEPARTMENTS];
+  let currentView = 'dashboard';
+  let trendScope = 'all';
+  let registerSubView = 'matrix';
+  let dashDeptFilter = 'all';
+  let takeDeptFilter = 'all';
+  let coursesDeptFilter = 'all';
+  let manageCourseId = state.activeCourseId || (state.courses[0] && state.courses[0].id) || null;
+
+  function getAllDepartments() {
+    const set = new Set(Array.isArray(state.departments) ? state.departments : DEFAULT_DEPARTMENTS);
+    if (state.settings?.department) set.add(state.settings.department);
+    state.courses.forEach((c) => {
+      if (c.department) set.add(c.department);
+    });
+    Object.values(state.courseEditorsByCourse || {}).forEach((list) => {
+      (list || []).forEach((e) => {
+        if (e.department) set.add(e.department);
+      });
+    });
+    return [...set].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  }
+
+  function syncDepartmentControls() {
+    const allDepts = getAllDepartments();
+    const dl = $('#departmentOptions');
+    if (dl) {
+      dl.innerHTML = allDepts.map((d) => `<option value="${esc(d)}"></option>`).join('');
+    }
+    const filterMap = [
+      ['#dashDeptFilter', dashDeptFilter],
+      ['#takeDeptSelect', takeDeptFilter],
+      ['#coursesDeptFilter', coursesDeptFilter],
+    ];
+    filterMap.forEach(([sel, val]) => {
+      const el = $(sel);
+      if (!el) return;
+      el.innerHTML = `<option value="all">All Departments</option>` + allDepts.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+      el.value = allDepts.includes(val) ? val : 'all';
+    });
+  }
+
+  // Cloud Auth & Role-Based Access State
+  const backend = window.RollCallBackend || null;
+  let auth = {
+    cloudEnabled: false,
+    user: null,
+    profile: null,
+    role: 'local', // 'local' | 'anon' | 'student' | 'faculty' | 'admin'
+    crCourseIds: [],
+    mode: 'signin',
+    syncing: false,
+  };
+
+  function isCloud() {
+    return auth.cloudEnabled && Boolean(backend && backend.isConfigured());
+  }
+  function isAdmin() {
+    return !isCloud() ? false : auth.role === 'admin';
+  }
+  function isFaculty() {
+    if (!isCloud()) return true; // Local offline demo mode allows full editing
+    return auth.role === 'admin' || auth.role === 'faculty';
+  }
+  function isCourseCr(courseId) {
+    if (!isCloud() || !courseId) return false;
+    return auth.crCourseIds.includes(courseId);
+  }
+  function canEditAttendance(courseId) {
+    if (!isCloud()) return true;
+    return isFaculty() || isCourseCr(courseId);
+  }
+  function getCourseEditors(courseId) {
+    return (state.courseEditorsByCourse && state.courseEditorsByCourse[courseId]) || [];
+  }
+  function getDisplayRole() {
+    if (!isCloud()) return null;
+    if (!auth.user) return { label: 'Signed Out', cls: 'student' };
+    if (auth.role === 'admin') return { label: 'Admin', cls: 'admin' };
+    if (auth.role === 'faculty') return { label: 'Faculty', cls: 'faculty' };
+    if (auth.crCourseIds.length) return { label: 'Class CR', cls: 'cr' };
+    return { label: 'Read-Only', cls: 'student' };
+  }
+
+  // Draft state for "Take Attendance" screen
+  let draft = {
+    courseId: state.activeCourseId || (state.courses[0] && state.courses[0].id) || null,
+    date: getTodayISO(),
+    slot: (state.courses[0] && state.courses[0].defaultSlot) || 'Lecture 1 (09:00)',
+    topic: '',
+    records: {},
+    notes: {},
+    dirty: false,
+    existingSessionId: null,
+    filter: 'all',
+    search: '',
+    sort: 'roll',
+    activeRowIdx: 0,
+  };
+
+  let focusIndex = 0;
+
+  // ================= Utilities =================
+  const $ = (sel) => document.querySelector(sel);
+  const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function initials(name) {
+    const parts = String(name || '?').trim().split(/\s+/);
+    return ((parts[0]?.[0] || '') + (parts[1]?.[0] || parts[0]?.[1] || '')).toUpperCase();
+  }
+
+  function formatShortDate(iso) {
+    if (!iso) return '';
+    const d = new Date(`${iso}T12:00:00`);
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  }
+
+  function formatLongDate(iso) {
+    if (!iso) return '';
+    const d = new Date(`${iso}T12:00:00`);
+    return d.toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
+  }
+
+  function csvCell(val) {
+    const s = String(val ?? '');
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+
+  function downloadFile(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function toast(message, type = 'info') {
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.textContent = message;
+    $('#toastContainer').appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = '0';
+      el.style.transform = 'translateX(16px)';
+      el.style.transition = 'all 0.2s ease';
+      setTimeout(() => el.remove(), 220);
+    }, 3000);
+  }
+
+  function getCourse(id) {
+    return state.courses.find((c) => c.id === id) || null;
+  }
+
+  function getCourseThreshold(course) {
+    return Number(course?.threshold || state.settings.defaultThreshold || 75);
+  }
+
+  function getRoster(courseId) {
+    return state.studentsByCourse[courseId] || [];
+  }
+
+  function getCourseSessions(courseId, fromDate, toDate) {
+    return state.sessions
+      .filter((s) => s.courseId === courseId)
+      .filter((s) => (!fromDate || s.date >= fromDate) && (!toDate || s.date <= toDate))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.slot.localeCompare(b.slot));
+  }
+
+  /** Attendance calculation respecting lateWeight & excusedPolicy */
+  function computeRateFromCounts(counts) {
+    const lateW = Number(state.settings.lateWeight ?? 1);
+    const excusedPolicy = state.settings.excusedPolicy || 'exclude';
+
+    let num = counts.P + counts.L * lateW;
+    let den = counts.P + counts.A + counts.L;
+    if (excusedPolicy === 'present') {
+      num += counts.E;
+      den += counts.E;
+    }
+    if (den === 0) return null;
+    return Math.round((num / den) * 1000) / 10;
+  }
+
+  function getStudentStats(courseId, studentId, sessionsOverride) {
+    const sessions = sessionsOverride || getCourseSessions(courseId);
+    const counts = { P: 0, A: 0, L: 0, E: 0, U: 0 };
+    sessions.forEach((s) => {
+      const st = s.records?.[studentId] || 'U';
+      if (counts[st] !== undefined) counts[st] += 1;
+    });
+    const rate = computeRateFromCounts(counts);
+    const marked = counts.P + counts.A + counts.L + counts.E;
+    return { ...counts, marked, totalSessions: sessions.length, rate };
+  }
+
+  function getSessionCounts(session, roster) {
+    const list = roster || getRoster(session.courseId);
+    const counts = { P: 0, A: 0, L: 0, E: 0, U: 0 };
+    list.forEach((st) => {
+      const val = session.records?.[st.id] || 'U';
+      counts[val] = (counts[val] || 0) + 1;
+    });
+    return { ...counts, total: list.length, rate: computeRateFromCounts(counts) };
+  }
+
+  function getCourseAvgRate(courseId) {
+    const sessions = getCourseSessions(courseId);
+    const roster = getRoster(courseId);
+    if (!sessions.length || !roster.length) return null;
+    const totals = { P: 0, A: 0, L: 0, E: 0 };
+    sessions.forEach((s) => {
+      roster.forEach((st) => {
+        const v = s.records?.[st.id];
+        if (v && totals[v] !== undefined) totals[v] += 1;
+      });
+    });
+    return computeRateFromCounts(totals);
+  }
+
+  function rateClass(rate, threshold) {
+    if (rate === null) return 'none';
+    if (rate >= threshold + 10) return 'good';
+    if (rate >= threshold) return 'warn';
+    return 'bad';
+  }
+
+  function eligibilityBadge(rate, threshold) {
+    if (rate === null) return { label: 'No Data', cls: 'badge-neutral', key: 'none' };
+    if (rate < threshold) return { label: 'Shortage', cls: 'badge-danger', key: 'shortage' };
+    if (rate < threshold + 10) return { label: 'Warning', cls: 'badge-warning', key: 'warning' };
+    return { label: 'Eligible', cls: 'badge-success', key: 'eligible' };
+  }
+
+  // ================= Theme & Shell Sync =================
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
+    state.settings.theme = theme === 'dark' ? 'dark' : 'light';
+    saveState(state);
+  }
+
+  function syncShellLabels() {
+    $('#sidebarInstitution').textContent = state.settings.institution || 'Faculty Portal';
+    $('#sidebarTerm').textContent = state.settings.term || 'Current Term';
+    $('#sidebarDept').textContent = state.settings.department || '';
+    $('#demoDataNote').classList.toggle('hidden', isCloud() || !state.isDemo);
+
+    // Cloud & Auth UI in sidebar & topbar
+    const dot = $('#cloudStatusDot');
+    const lbl = $('#cloudStatusLabel');
+    const roleEl = $('#sidebarRoleBadge');
+    const emailEl = $('#accountEmailText');
+    const authBtn = $('#authActionBtn');
+    const syncBtn = $('#cloudSyncBtn');
+    const banner = $('#accessBanner');
+
+    if (isCloud()) {
+      syncBtn.classList.remove('hidden');
+      syncBtn.classList.toggle('spinning', auth.syncing);
+      if (auth.user) {
+        dot.className = 'cloud-dot online';
+        lbl.textContent = 'Cloud Sync';
+        const r = getDisplayRole();
+        roleEl.textContent = r.label;
+        roleEl.className = `role-badge ${r.cls}`;
+        emailEl.textContent = auth.user.email || '';
+        emailEl.classList.remove('hidden');
+        authBtn.textContent = 'Sign Out';
+      } else {
+        dot.className = 'cloud-dot warn';
+        lbl.textContent = 'Cloud (Locked)';
+        roleEl.classList.add('hidden');
+        emailEl.classList.add('hidden');
+        authBtn.textContent = 'Sign In';
+      }
+    } else {
+      syncBtn.classList.add('hidden');
+      dot.className = 'cloud-dot';
+      lbl.textContent = 'Local Mode';
+      roleEl.classList.add('hidden');
+      emailEl.classList.add('hidden');
+      authBtn.textContent = 'Connect / Sign In';
+    }
+
+    // Access banner
+    if (isCloud() && !auth.user) {
+      banner.className = 'access-banner';
+      banner.innerHTML = `<span><strong>Cloud Database Connected:</strong> Sign in with your Faculty, Class CR, or Student account to load live attendance records.</span><button type="button" class="btn btn-primary btn-sm" id="bannerSignInBtn">Sign In</button>`;
+      const b = $('#bannerSignInBtn');
+      if (b) b.addEventListener('click', openAuthModal);
+    } else if (isCloud() && !isFaculty() && !auth.crCourseIds.length) {
+      banner.className = 'access-banner readonly';
+      banner.innerHTML = `<span><strong>Read-Only Mode:</strong> You are signed in as a Student/Viewer. Only <strong>Faculty</strong> and assigned <strong>Class CRs</strong> can modify attendance.</span>`;
+    } else if (isCloud() && !isFaculty() && auth.crCourseIds.length) {
+      const codes = auth.crCourseIds.map((id) => getCourse(id)?.code).filter(Boolean).join(', ');
+      banner.className = 'access-banner';
+      banner.innerHTML = `<span><strong>Class CR Access:</strong> You can take and edit attendance for <strong>${esc(codes || 'your assigned course(s)')}</strong>.</span>`;
+    } else {
+      banner.className = 'access-banner hidden';
+      banner.innerHTML = '';
+    }
+
+    // Show/hide top-level Faculty actions
+    const addCourseBtn = $('#addCourseBtn');
+    if (addCourseBtn) addCourseBtn.classList.toggle('hidden', !isFaculty());
+    const manageCrsBtn = $('#manageCrsBtn');
+    if (manageCrsBtn) manageCrsBtn.classList.toggle('hidden', !isFaculty());
+
+    syncDepartmentControls();
+
+    const courseOptions = state.courses.length
+      ? state.courses
+          .map((c) => `<option value="${esc(c.id)}">${esc(c.code)}${c.semester ? ' · ' + esc(c.semester) : ''} — ${esc(c.title)}</option>`)
+          .join('')
+      : '<option value="">No courses yet</option>';
+
+    ['#globalCourseSelect', '#registerCourseSelect', '#reportCourseSelect'].forEach((sel) => {
+      const el = $(sel);
+      if (!el) return;
+      el.innerHTML = courseOptions;
+      if (state.activeCourseId && getCourse(state.activeCourseId)) {
+        el.value = state.activeCourseId;
+      }
+    });
+
+    // Filter Take Attendance course dropdown by selected department
+    const takeCourses = takeDeptFilter === 'all'
+      ? state.courses
+      : state.courses.filter((c) => (c.department || '') === takeDeptFilter);
+    const takeEl = $('#takeCourseSelect');
+    if (takeEl) {
+      takeEl.innerHTML = takeCourses.length
+        ? takeCourses.map((c) => `<option value="${esc(c.id)}">${esc(c.code)}${c.semester ? ' · ' + esc(c.semester) : ''} — ${esc(c.title)}</option>`).join('')
+        : '<option value="">No courses in this department</option>';
+      if (draft.courseId && takeCourses.some((c) => c.id === draft.courseId)) {
+        takeEl.value = draft.courseId;
+      }
+    }
+  }
+
+  function setActiveCourse(courseId) {
+    if (!courseId || !getCourse(courseId)) return;
+    state.activeCourseId = courseId;
+    saveState(state);
+    syncShellLabels();
+    renderCurrentView();
+  }
+
+  function navigateTo(view) {
+    if (!VIEW_META[view]) return;
+    currentView = view;
+    $$('.nav-item').forEach((btn) => btn.classList.toggle('active', btn.dataset.view === view));
+    $$('.view').forEach((sec) => sec.classList.toggle('active', sec.id === `view-${view}`));
+    $('#pageTitle').textContent = VIEW_META[view].title;
+    $('#pageSubtitle').textContent = VIEW_META[view].subtitle;
+    $('#appShell').classList.remove('sidebar-open');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    renderCurrentView();
+  }
+
+  function renderCurrentView() {
+    if (currentView === 'dashboard') renderDashboard();
+    else if (currentView === 'take') renderTakeAttendance();
+    else if (currentView === 'register') renderRegister();
+    else if (currentView === 'courses') renderCoursesView();
+    else if (currentView === 'faculty') renderFacultyView();
+    else if (currentView === 'reports') renderReports();
+    else if (currentView === 'settings') renderSettings();
+  }
+
+  // ================= Dashboard View =================
+  function renderDashboard() {
+    const today = getTodayISO();
+    const todaySessions = state.sessions.filter((s) => s.date === today);
+
+    // Total unique student enrollments across courses
+    const totalEnrollments = state.courses.reduce((sum, c) => sum + getRoster(c.id).length, 0);
+
+    // Today's average attendance rate
+    let todayTotals = { P: 0, A: 0, L: 0, E: 0 };
+    todaySessions.forEach((s) => {
+      getRoster(s.courseId).forEach((st) => {
+        const v = s.records?.[st.id];
+        if (v && todayTotals[v] !== undefined) todayTotals[v] += 1;
+      });
+    });
+    const todayRate = computeRateFromCounts(todayTotals);
+
+    // Overall average attendance across all sessions
+    let allTotals = { P: 0, A: 0, L: 0, E: 0 };
+    state.sessions.forEach((s) => {
+      getRoster(s.courseId).forEach((st) => {
+        const v = s.records?.[st.id];
+        if (v && allTotals[v] !== undefined) allTotals[v] += 1;
+      });
+    });
+    const overallRate = computeRateFromCounts(allTotals);
+
+    // Low attendance watchlist
+    const watchlist = [];
+    state.courses.forEach((course) => {
+      const th = getCourseThreshold(course);
+      const sessions = getCourseSessions(course.id);
+      if (!sessions.length) return;
+      getRoster(course.id).forEach((st) => {
+        const stats = getStudentStats(course.id, st.id, sessions);
+        if (stats.rate !== null && stats.rate < th) {
+          watchlist.push({
+            student: st,
+            course,
+            rate: stats.rate,
+            threshold: th,
+            attended: stats.P + stats.L,
+            total: stats.P + stats.A + stats.L,
+          });
+        }
+      });
+    });
+    watchlist.sort((a, b) => a.rate - b.rate);
+
+    $('#dashboardKpis').innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Overall Attendance</span>
+          <div class="kpi-icon green">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+          </div>
+        </div>
+        <div class="kpi-value">${overallRate !== null ? overallRate.toFixed(1) + '%' : '—'}</div>
+        <div class="kpi-foot">${state.sessions.length} total sessions recorded</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Today's Rate</span>
+          <div class="kpi-icon indigo">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+          </div>
+        </div>
+        <div class="kpi-value">${todayRate !== null ? todayRate.toFixed(1) + '%' : 'Pending'}</div>
+        <div class="kpi-foot">${todaySessions.length} session${todaySessions.length === 1 ? '' : 's'} taken today</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Active Courses</span>
+          <div class="kpi-icon amber">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+          </div>
+        </div>
+        <div class="kpi-value">${state.courses.length}</div>
+        <div class="kpi-foot">${totalEnrollments} total student enrollments</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Below Threshold</span>
+          <div class="kpi-icon rose">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </div>
+        </div>
+        <div class="kpi-value">${watchlist.length}</div>
+        <div class="kpi-foot">Default minimum: ${state.settings.defaultThreshold}%</div>
+      </div>
+    `;
+
+    renderTrendChart();
+
+    // Course Breakdown bars
+    const breakdownEl = $('#courseBreakdownList');
+    if (!state.courses.length) {
+      breakdownEl.innerHTML = `<div class="empty-state"><strong>No courses yet</strong>Add a course to see analytics.</div>`;
+    } else {
+      breakdownEl.innerHTML = state.courses
+        .map((c) => {
+          const rate = getCourseAvgRate(c.id);
+          const th = getCourseThreshold(c);
+          const sessions = getCourseSessions(c.id).length;
+          const roster = getRoster(c.id).length;
+          const color = rate === null ? 'var(--border-strong)' : rate >= th + 10 ? 'var(--present)' : rate >= th ? 'var(--late)' : 'var(--absent)';
+          return `
+            <div class="cbar-item">
+              <div class="cbar-head">
+                <span class="cbar-title">${esc(c.code)} — ${esc(c.title)}</span>
+                <span class="cbar-val" style="color:${color}">${rate !== null ? rate.toFixed(1) + '%' : '—'}</span>
+              </div>
+              <div class="cbar-track">
+                <div class="cbar-fill" style="width:${rate !== null ? Math.min(100, rate) : 0}%; background:${color}"></div>
+              </div>
+              <div class="cbar-meta">${roster} students · ${sessions} lectures · min ${th}%</div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    // Today's classes grid
+    $('#todayDateLabel').textContent = `Classes for ${formatLongDate(today)}`;
+    const schedGrid = $('#todayClassesGrid');
+    const dashCourses = dashDeptFilter === 'all'
+      ? state.courses
+      : state.courses.filter((c) => (c.department || '') === dashDeptFilter);
+    if (!dashCourses.length) {
+      schedGrid.innerHTML = `<div class="empty-state"><strong>No courses found</strong>${state.courses.length ? 'No classes match this department filter.' : 'Go to Courses &amp; Students to create your first class.'}</div>`;
+    } else {
+      schedGrid.innerHTML = dashCourses
+        .map((c) => {
+          const taken = state.sessions.find((s) => s.courseId === c.id && s.date === today);
+          const rosterCount = getRoster(c.id).length;
+          const badge = taken
+            ? `<span class="badge badge-success">Taken today</span>`
+            : `<span class="badge badge-neutral">Pending</span>`;
+          const takenInfo = taken ? (() => {
+            const ct = getSessionCounts(taken);
+            return `${ct.P}P · ${ct.A}A · ${ct.L}L${ct.rate !== null ? ` (${ct.rate}%)` : ''}`;
+          })() : `${rosterCount} students enrolled`;
+          return `
+            <div class="sched-card">
+              <div class="sched-top">
+                <span class="sched-code">${esc(c.code)}${c.semester ? ' · ' + esc(c.semester) : ''}</span>
+                ${badge}
+              </div>
+              <div class="sched-title">${esc(c.title)}</div>
+              <div class="sched-meta">
+                <div>${esc(c.facultyName || state.settings.instructor || 'Faculty unassigned')}</div>
+                <div>${esc(c.schedule || 'Schedule unset')} · ${esc(c.room || 'Room unset')}</div>
+              </div>
+              <div class="sched-actions">
+                <span class="muted-meta">${esc(takenInfo)}</span>
+                <button class="btn ${taken ? 'btn-secondary' : 'btn-primary'} btn-sm" data-take-course="${esc(c.id)}">
+                  ${taken ? 'Edit' : 'Take Roll'}
+                </button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    // Watchlist
+    $('#watchlistSubtitle').textContent = `Students currently below their course threshold`;
+    $('#watchlistCountBadge').textContent = watchlist.length;
+    const watchEl = $('#watchlistContainer');
+    if (!watchlist.length) {
+      watchEl.innerHTML = `<div class="empty-state"><strong>All clear!</strong>No students are currently below their attendance threshold.</div>`;
+    } else {
+      watchEl.innerHTML = watchlist
+        .slice(0, 12)
+        .map(
+          (w) => `
+          <div class="watch-item">
+            <div>
+              <div class="watch-name">${esc(w.student.name)}</div>
+              <div class="watch-meta">${esc(w.student.roll)} · ${esc(w.course.code)} · ${w.attended}/${w.total} classes</div>
+            </div>
+            <div class="watch-pct">${w.rate.toFixed(1)}%</div>
+          </div>
+        `
+        )
+        .join('');
+    }
+  }
+
+  function renderTrendChart() {
+    const container = $('#trendChartContainer');
+    let points = [];
+
+    if (trendScope === 'active' && state.activeCourseId) {
+      const sessions = getCourseSessions(state.activeCourseId).slice(-12);
+      points = sessions.map((s) => {
+        const c = getSessionCounts(s);
+        return { label: formatShortDate(s.date), value: c.rate, detail: s.topic || s.slot };
+      }).filter((p) => p.value !== null);
+    } else {
+      // Group across all courses by date
+      const byDate = {};
+      state.sessions.forEach((s) => {
+        if (!byDate[s.date]) byDate[s.date] = { P: 0, A: 0, L: 0, E: 0, count: 0 };
+        byDate[s.date].count += 1;
+        getRoster(s.courseId).forEach((st) => {
+          const v = s.records?.[st.id];
+          if (v && byDate[s.date][v] !== undefined) byDate[s.date][v] += 1;
+        });
+      });
+      points = Object.keys(byDate)
+        .sort()
+        .slice(-12)
+        .map((date) => ({
+          label: formatShortDate(date),
+          value: computeRateFromCounts(byDate[date]),
+          detail: `${byDate[date].count} session(s)`,
+        }))
+        .filter((p) => p.value !== null);
+    }
+
+    if (points.length < 2) {
+      container.innerHTML = `<div class="chart-empty">Record at least 2 attendance sessions to display the trend chart.</div>`;
+      return;
+    }
+
+    const W = 720;
+    const H = 220;
+    const padL = 42;
+    const padR = 20;
+    const padT = 18;
+    const padB = 34;
+    const innerW = W - padL - padR;
+    const innerH = H - padT - padB;
+
+    const minY = Math.max(0, Math.min(50, Math.floor((Math.min(...points.map((p) => p.value)) - 8) / 10) * 10));
+    const maxY = 100;
+    const xPos = (i) => padL + (i / (points.length - 1)) * innerW;
+    const yPos = (v) => padT + ((maxY - v) / (maxY - minY)) * innerH;
+
+    const linePts = points.map((p, i) => `${xPos(i).toFixed(1)},${yPos(p.value).toFixed(1)}`).join(' ');
+    const areaPts = `${xPos(0).toFixed(1)},${(H - padB).toFixed(1)} ${linePts} ${xPos(points.length - 1).toFixed(1)},${(H - padB).toFixed(1)}`;
+
+    const yTicks = [minY, Math.round((minY + 100) / 2), 75, 100]
+      .filter((v, i, arr) => arr.indexOf(v) === i && v >= minY && v <= 100)
+      .sort((a, b) => a - b);
+
+    const gridSvg = yTicks
+      .map((t) => {
+        const y = yPos(t).toFixed(1);
+        const isTh = t === Number(state.settings.defaultThreshold || 75);
+        return `
+          <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${isTh ? 'var(--absent)' : 'var(--border-subtle)'}" stroke-width="1" ${isTh ? 'stroke-dasharray="4 4" opacity="0.55"' : ''} />
+          <text x="${padL - 8}" y="${Number(y) + 4}" text-anchor="end" font-size="11" fill="${isTh ? 'var(--absent)' : 'var(--text-muted)'}">${t}%</text>
+        `;
+      })
+      .join('');
+
+    const labelsSvg = points
+      .map((p, i) => {
+        if (points.length > 8 && i % 2 === 1 && i !== points.length - 1) return '';
+        return `<text x="${xPos(i).toFixed(1)}" y="${H - 10}" text-anchor="middle" font-size="10.5" fill="var(--text-muted)">${esc(p.label)}</text>`;
+      })
+      .join('');
+
+    const dotsSvg = points
+      .map(
+        (p, i) => `
+        <g>
+          <circle cx="${xPos(i).toFixed(1)}" cy="${yPos(p.value).toFixed(1)}" r="4.5" fill="var(--bg-surface)" stroke="var(--accent)" stroke-width="2.5">
+            <title>${esc(p.label)}: ${p.value.toFixed(1)}% (${esc(p.detail)})</title>
+          </circle>
+        </g>
+      `
+      )
+      .join('');
+
+    container.innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Attendance trend line chart">
+        <defs>
+          <linearGradient id="trendGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.22" />
+            <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.01" />
+          </linearGradient>
+        </defs>
+        ${gridSvg}
+        <polygon points="${areaPts}" fill="url(#trendGrad)" />
+        <polyline fill="none" stroke="var(--accent)" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" points="${linePts}" />
+        ${dotsSvg}
+        ${labelsSvg}
+      </svg>
+    `;
+  }
+
+  // ================= Take Attendance View =================
+  function loadSessionIntoDraft(courseId, date, slot) {
+    const course = getCourse(courseId);
+    draft.courseId = course ? course.id : null;
+    draft.date = date || getTodayISO();
+    draft.slot = slot || course?.defaultSlot || 'Lecture 1 (09:00)';
+    draft.activeRowIdx = 0;
+
+    const existing = state.sessions.find(
+      (s) => s.courseId === draft.courseId && s.date === draft.date && s.slot === draft.slot
+    );
+
+    if (existing) {
+      draft.existingSessionId = existing.id;
+      draft.topic = existing.topic || '';
+      draft.records = { ...(existing.records || {}) };
+      draft.notes = { ...(existing.notes || {}) };
+    } else {
+      draft.existingSessionId = null;
+      draft.topic = '';
+      draft.records = {};
+      draft.notes = {};
+    }
+    draft.dirty = false;
+  }
+
+  function getFilteredDraftStudents() {
+    if (!draft.courseId) return [];
+    const roster = getRoster(draft.courseId);
+    const sessions = getCourseSessions(draft.courseId);
+    const q = draft.search.trim().toLowerCase();
+
+    const list = roster
+      .map((st) => {
+        const mark = draft.records[st.id] || 'U';
+        const stats = getStudentStats(draft.courseId, st.id, sessions);
+        return { student: st, mark, stats };
+      })
+      .filter((item) => {
+        if (draft.filter !== 'all' && item.mark !== draft.filter) return false;
+        if (q) {
+          return (
+            item.student.name.toLowerCase().includes(q) ||
+            item.student.roll.toLowerCase().includes(q)
+          );
+        }
+        return true;
+      });
+
+    list.sort((a, b) => {
+      if (draft.sort === 'name') return a.student.name.localeCompare(b.student.name);
+      if (draft.sort === 'rate-asc') return (a.stats.rate ?? -1) - (b.stats.rate ?? -1);
+      if (draft.sort === 'rate-desc') return (b.stats.rate ?? -1) - (a.stats.rate ?? -1);
+      return a.student.roll.localeCompare(b.student.roll, undefined, { numeric: true });
+    });
+
+    return list;
+  }
+
+  function renderTakeAttendance() {
+    if ((!draft.courseId || !getCourse(draft.courseId)) && takeDeptFilter === 'all') {
+      draft.courseId = state.courses[0]?.id || null;
+      if (draft.courseId) {
+        loadSessionIntoDraft(draft.courseId, draft.date, state.courses[0].defaultSlot);
+      }
+    }
+
+    const course = getCourse(draft.courseId);
+    if (!course) {
+      $('#sessionStatusBanner').className = 'session-status-banner new';
+      $('#sessionStatusBanner').innerHTML = takeDeptFilter !== 'all'
+        ? `<span>No courses found under <strong>${esc(takeDeptFilter)}</strong>. Pick another department or create a course.</span>`
+        : '<span>No courses found. Create a course first under <strong>Courses &amp; Students</strong>.</span>';
+      $('#takeAttendanceBody').innerHTML = '';
+      $('#takeEmptyState').classList.remove('hidden');
+      $('#takeEmptyState').innerHTML = takeDeptFilter !== 'all'
+        ? '<strong>No courses in this department</strong>Switch the Department filter or add a course for it.'
+        : '<strong>No course selected</strong>Add a course to start taking classroom attendance.';
+      updateTallyBar();
+      return;
+    }
+
+    $('#takeCourseSelect').value = draft.courseId;
+    $('#takeDateInput').value = draft.date;
+    // Ensure custom slot option exists
+    const slotSel = $('#takeSlotSelect');
+    if (!Array.from(slotSel.options).some((o) => o.value === draft.slot)) {
+      const opt = document.createElement('option');
+      opt.value = draft.slot;
+      opt.textContent = draft.slot;
+      slotSel.appendChild(opt);
+    }
+    slotSel.value = draft.slot;
+    $('#takeTopicInput').value = draft.topic;
+
+    const canEdit = canEditAttendance(course.id);
+    $('#takeTopicInput').disabled = !canEdit;
+    $('#markAllPresentBtn').disabled = !canEdit;
+    $('#markAllAbsentBtn').disabled = !canEdit;
+    $('#focusRollCallBtn').disabled = !canEdit;
+    $('#clearMarksBtn').disabled = !canEdit;
+    $('#saveSessionBtn').disabled = !canEdit;
+
+    const banner = $('#sessionStatusBanner');
+    if (!canEdit) {
+      banner.className = 'session-status-banner new';
+      banner.innerHTML = `<span><strong>Read-only view:</strong> Only <strong>Faculty</strong> or a <strong>Class CR</strong> assigned to ${esc(course.code)} can edit attendance here.</span><span>${esc(formatLongDate(draft.date))}</span>`;
+      $('#saveSessionLabel').textContent = 'View Only';
+    } else if (draft.existingSessionId) {
+      banner.className = 'session-status-banner existing';
+      banner.innerHTML = `<span><strong>Editing saved session:</strong> ${esc(course.code)} on ${esc(formatLongDate(draft.date))} (${esc(draft.slot)})</span><span>Changes update the existing record on save</span>`;
+      $('#saveSessionLabel').textContent = 'Update Session';
+    } else {
+      banner.className = 'session-status-banner new';
+      banner.innerHTML = `<span><strong>New session:</strong> ${esc(course.code)} — ${esc(course.title)} on ${esc(formatLongDate(draft.date))}</span><span>Room: ${esc(course.room || 'Unassigned')}</span>`;
+      $('#saveSessionLabel').textContent = 'Save Attendance';
+    }
+
+    renderTakeRows();
+    updateTallyBar();
+  }
+
+  function renderTakeRows() {
+    const course = getCourse(draft.courseId);
+    const th = getCourseThreshold(course);
+    const list = getFilteredDraftStudents();
+    const tbody = $('#takeAttendanceBody');
+    const empty = $('#takeEmptyState');
+
+    if (!list.length) {
+      tbody.innerHTML = '';
+      empty.classList.remove('hidden');
+      empty.innerHTML = getRoster(draft.courseId).length
+        ? '<strong>No matching students</strong>Try clearing your search or status filter.'
+        : '<strong>Empty roster</strong>Add students to this course under Courses &amp; Students.';
+      return;
+    }
+
+    empty.classList.add('hidden');
+    if (draft.activeRowIdx >= list.length) draft.activeRowIdx = list.length - 1;
+    if (draft.activeRowIdx < 0) draft.activeRowIdx = 0;
+
+    const canEdit = canEditAttendance(draft.courseId);
+    const disAttr = canEdit ? '' : 'disabled';
+
+    tbody.innerHTML = list
+      .map((item, idx) => {
+        const { student, mark, stats } = item;
+        const rCls = rateClass(stats.rate, th);
+        const note = draft.notes[student.id] || '';
+        const isActive = idx === draft.activeRowIdx;
+        return `
+          <tr data-row-idx="${idx}" data-student-id="${esc(student.id)}" class="${isActive ? 'active-row' : ''}">
+            <td class="col-roll">${esc(student.roll)}</td>
+            <td>
+              <div class="student-cell">
+                <div class="avatar">${esc(initials(student.name))}</div>
+                <div>
+                  <div class="student-name">${esc(student.name)}</div>
+                  <div class="student-sub">${esc(student.year || student.email || '')}</div>
+                </div>
+              </div>
+            </td>
+            <td class="col-rate">
+              <span class="rate-pill ${rCls}">${stats.rate !== null ? stats.rate.toFixed(0) + '%' : '—'}</span>
+            </td>
+            <td class="col-status">
+              <div class="status-group" role="group" aria-label="Status for ${esc(student.name)}">
+                <button type="button" ${disAttr} class="status-btn P ${mark === 'P' ? 'selected' : ''}" data-set-status="P" data-sid="${esc(student.id)}">Present</button>
+                <button type="button" ${disAttr} class="status-btn A ${mark === 'A' ? 'selected' : ''}" data-set-status="A" data-sid="${esc(student.id)}">Absent</button>
+                <button type="button" ${disAttr} class="status-btn L ${mark === 'L' ? 'selected' : ''}" data-set-status="L" data-sid="${esc(student.id)}">Late</button>
+                <button type="button" ${disAttr} class="status-btn E ${mark === 'E' ? 'selected' : ''}" data-set-status="E" data-sid="${esc(student.id)}">Excused</button>
+              </div>
+            </td>
+            <td class="col-note">
+              <input type="text" ${disAttr} class="note-input" data-note-sid="${esc(student.id)}" value="${esc(note)}" placeholder="${canEdit ? 'Add remark...' : '—'}" />
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
+  }
+
+  function updateTallyBar() {
+    const roster = draft.courseId ? getRoster(draft.courseId) : [];
+    const counts = { P: 0, A: 0, L: 0, E: 0, U: 0 };
+    roster.forEach((st) => {
+      const m = draft.records[st.id] || 'U';
+      counts[m] = (counts[m] || 0) + 1;
+    });
+    const rate = computeRateFromCounts(counts);
+
+    $('#tallyP').textContent = counts.P;
+    $('#tallyA').textContent = counts.A;
+    $('#tallyL').textContent = counts.L;
+    $('#tallyE').textContent = counts.E;
+    $('#tallyU').textContent = counts.U;
+    $('#tallyRate').textContent = rate !== null ? `${rate.toFixed(1)}%` : '—';
+    $('#unsavedIndicator').classList.toggle('hidden', !draft.dirty);
+  }
+
+  function setStudentMark(studentId, status, advanceRow = false) {
+    if (!canEditAttendance(draft.courseId)) {
+      toast('Read-only access for this course.', 'error');
+      return;
+    }
+    if (draft.records[studentId] === status && !advanceRow) {
+      delete draft.records[studentId];
+    } else {
+      draft.records[studentId] = status;
+    }
+    draft.dirty = true;
+    if (advanceRow) {
+      const list = getFilteredDraftStudents();
+      if (draft.activeRowIdx < list.length - 1) draft.activeRowIdx += 1;
+    }
+    renderTakeRows();
+    updateTallyBar();
+  }
+
+  async function saveCurrentSession() {
+    if (!draft.courseId) {
+      toast('Please select a course first.', 'error');
+      return;
+    }
+    if (!canEditAttendance(draft.courseId)) {
+      toast('Only Faculty or an assigned Class CR can save attendance for this course.', 'error');
+      return;
+    }
+    const roster = getRoster(draft.courseId);
+    if (!roster.length) {
+      toast('Add students to this course before saving attendance.', 'error');
+      return;
+    }
+
+    const cleanNotes = {};
+    Object.entries(draft.notes).forEach(([k, v]) => {
+      if (String(v).trim()) cleanNotes[k] = String(v).trim();
+    });
+
+    let targetSession;
+    const isUpdate = Boolean(draft.existingSessionId);
+    if (isUpdate) {
+      const idx = state.sessions.findIndex((s) => s.id === draft.existingSessionId);
+      if (idx !== -1) {
+        targetSession = {
+          ...state.sessions[idx],
+          topic: draft.topic.trim(),
+          records: { ...draft.records },
+          notes: cleanNotes,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+    }
+    if (!targetSession) {
+      targetSession = {
+        id: createId('ses'),
+        courseId: draft.courseId,
+        date: draft.date,
+        slot: draft.slot,
+        topic: draft.topic.trim(),
+        records: { ...draft.records },
+        notes: cleanNotes,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    if (isCloud()) {
+      try {
+        $('#saveSessionBtn').disabled = true;
+        await backend.upsertSession(targetSession, auth.user?.id);
+      } catch (err) {
+        $('#saveSessionBtn').disabled = false;
+        toast(`Cloud save failed: ${err.message || err}`, 'error');
+        return;
+      }
+    }
+
+    if (isUpdate) {
+      const idx = state.sessions.findIndex((s) => s.id === draft.existingSessionId);
+      if (idx !== -1) state.sessions[idx] = targetSession;
+    } else {
+      state.sessions.push(targetSession);
+      draft.existingSessionId = targetSession.id;
+    }
+
+    draft.dirty = false;
+    state.activeCourseId = draft.courseId;
+    saveState(state);
+    renderTakeAttendance();
+    toast(`Saved attendance for ${getCourse(draft.courseId).code} (${formatShortDate(draft.date)})${isCloud() ? ' to cloud' : ''}.`, 'success');
+  }
+
+  // Focus Roll-Call Mode Modal
+  function openFocusMode() {
+    const list = getFilteredDraftStudents();
+    if (!list.length) {
+      toast('No students available for roll-call mode.', 'error');
+      return;
+    }
+    focusIndex = draft.activeRowIdx < list.length ? draft.activeRowIdx : 0;
+    $('#focusModal').classList.remove('hidden');
+    renderFocusCard();
+  }
+
+  function renderFocusCard() {
+    const list = getFilteredDraftStudents();
+    if (!list.length) return;
+    if (focusIndex >= list.length) focusIndex = list.length - 1;
+    if (focusIndex < 0) focusIndex = 0;
+
+    const item = list[focusIndex];
+    const mark = draft.records[item.student.id] || 'U';
+    $('#focusMetaText').textContent = `Student ${focusIndex + 1} of ${list.length}`;
+    $('#focusProgressFill').style.width = `${((focusIndex + 1) / list.length) * 100}%`;
+    $('#focusRoll').textContent = item.student.roll;
+    $('#focusName').textContent = item.student.name;
+    $('#focusStats').textContent =
+      item.stats.rate !== null
+        ? `Overall attendance: ${item.stats.rate.toFixed(1)}% (${item.stats.P + item.stats.L}/${item.stats.P + item.stats.A + item.stats.L})`
+        : 'No previous attendance recorded';
+
+    $$('.focus-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.status === mark);
+    });
+  }
+
+  function markInFocusMode(status) {
+    const list = getFilteredDraftStudents();
+    if (!list.length) return;
+    const sid = list[focusIndex].student.id;
+    draft.records[sid] = status;
+    draft.dirty = true;
+    renderTakeRows();
+    updateTallyBar();
+
+    if (focusIndex < list.length - 1) {
+      focusIndex += 1;
+      renderFocusCard();
+    } else {
+      renderFocusCard();
+      $('#focusModal').classList.add('hidden');
+      toast('Roll-call finished! Click Save Attendance to persist.', 'success');
+    }
+  }
+
+  // ================= Register & History View =================
+  function renderRegister() {
+    const courseId = $('#registerCourseSelect').value || state.activeCourseId || state.courses[0]?.id;
+    const course = getCourse(courseId);
+    if (!course) {
+      $('#registerMatrixContainer').innerHTML = `<div class="empty-state"><strong>No course selected</strong>Add a course first to view its register.</div>`;
+      $('#registerSessionsContainer').innerHTML = '';
+      return;
+    }
+
+    $('#registerTitle').textContent = `${course.code} Attendance Register`;
+    const roster = getRoster(course.id);
+    const sessions = getCourseSessions(course.id);
+    const th = getCourseThreshold(course);
+
+    const matrixEl = $('#registerMatrixContainer');
+    const logEl = $('#registerSessionsContainer');
+    matrixEl.classList.toggle('hidden', registerSubView !== 'matrix');
+    logEl.classList.toggle('hidden', registerSubView !== 'sessions');
+
+    if (!sessions.length) {
+      const msg = `<div class="empty-state"><strong>No sessions recorded yet</strong>Take attendance for ${esc(course.code)} to populate this register.</div>`;
+      matrixEl.innerHTML = msg;
+      logEl.innerHTML = msg;
+      return;
+    }
+
+    // Matrix Grid
+    const headCols = sessions
+      .map(
+        (s) => `
+        <th>
+          <button type="button" class="date-col-btn" data-edit-session="${esc(s.id)}" title="${esc(s.topic || s.slot)} — click to edit">
+            <div>${esc(formatShortDate(s.date))}</div>
+            <div style="font-weight:500;opacity:0.75">${esc(s.slot.split(' ')[0])}</div>
+          </button>
+        </th>
+      `
+      )
+      .join('');
+
+    const bodyRows = roster
+      .map((st) => {
+        const stats = getStudentStats(course.id, st.id, sessions);
+        const badge = eligibilityBadge(stats.rate, th);
+        const cells = sessions
+          .map((s) => {
+            const val = s.records?.[st.id] || 'U';
+            return `<td><button type="button" class="matrix-cell-btn ${val}" data-cycle-sid="${esc(st.id)}" data-cycle-ses="${esc(s.id)}" title="Click to change status">${val === 'U' ? '—' : val}</button></td>`;
+          })
+          .join('');
+        return `
+          <tr>
+            <td class="sticky-col">
+              <div style="font-weight:600">${esc(st.name)}</div>
+              <div style="font-size:11px;color:var(--text-muted)">${esc(st.roll)}</div>
+            </td>
+            ${cells}
+            <td><strong>${stats.P + stats.L}</strong>/${stats.P + stats.A + stats.L}</td>
+            <td><span class="badge ${badge.cls}">${stats.rate !== null ? stats.rate.toFixed(1) + '%' : '—'}</span></td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    matrixEl.innerHTML = `
+      <table class="matrix-table">
+        <thead>
+          <tr>
+            <th class="sticky-col">Student</th>
+            ${headCols}
+            <th>Att/Tot</th>
+            <th>%</th>
+          </tr>
+        </thead>
+        <tbody>${bodyRows}</tbody>
+      </table>
+    `;
+
+    // Session Log (newest first)
+    const revSessions = [...sessions].reverse();
+    logEl.innerHTML = revSessions
+      .map((s) => {
+        const ct = getSessionCounts(s, roster);
+        return `
+          <div class="session-log-item">
+            <div>
+              <div class="session-log-title">${esc(formatLongDate(s.date))} · ${esc(s.slot)}</div>
+              <div class="session-log-meta">${esc(s.topic || 'No lecture topic added')}</div>
+            </div>
+            <div class="session-log-stats">
+              <span class="badge badge-success">${ct.P} P</span>
+              <span class="badge badge-danger">${ct.A} A</span>
+              <span class="badge badge-warning">${ct.L} L</span>
+              <span class="badge badge-info">${ct.E} E</span>
+              <strong class="tabular" style="min-width:52px;text-align:right">${ct.rate !== null ? ct.rate.toFixed(1) + '%' : '—'}</strong>
+              <button class="btn btn-secondary btn-sm" data-edit-session="${esc(s.id)}">${canEditAttendance(course.id) ? 'Edit' : 'View'}</button>
+              ${isFaculty() ? `<button class="btn btn-ghost btn-sm" style="color:var(--absent)" data-delete-session="${esc(s.id)}">Delete</button>` : ''}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function exportCourseMatrixCsv(courseId) {
+    const course = getCourse(courseId);
+    if (!course) return;
+    const roster = getRoster(course.id);
+    const sessions = getCourseSessions(course.id);
+
+    const header = ['Roll No', 'Student Name', 'Email', ...sessions.map((s) => `${s.date} (${s.slot})`), 'Present', 'Late', 'Excused', 'Absent', 'Attendance %'];
+    const rows = roster.map((st) => {
+      const stats = getStudentStats(course.id, st.id, sessions);
+      return [
+        st.roll,
+        st.name,
+        st.email || '',
+        ...sessions.map((s) => s.records?.[st.id] || ''),
+        stats.P,
+        stats.L,
+        stats.E,
+        stats.A,
+        stats.rate !== null ? stats.rate.toFixed(1) : '',
+      ];
+    });
+
+    const csv = [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+    downloadFile(`${course.code}_attendance_register.csv`, csv, 'text/csv;charset=utf-8;');
+    toast(`Exported ${course.code} register CSV.`, 'success');
+  }
+
+  // ================= Courses & Students View =================
+  function renderCoursesView() {
+    if (!manageCourseId || !getCourse(manageCourseId)) {
+      manageCourseId = state.courses[0]?.id || null;
+    }
+
+    const fac = isFaculty();
+    $('#addCourseBtn').classList.toggle('hidden', !fac);
+    $('#addStudentBtn').classList.toggle('hidden', !fac);
+    $('#bulkImportBtn').classList.toggle('hidden', !fac);
+    $('#manageCrsBtn').classList.toggle('hidden', !(fac && manageCourseId));
+
+    const listEl = $('#courseManageList');
+    const visibleCourses = coursesDeptFilter === 'all'
+      ? state.courses
+      : state.courses.filter((c) => (c.department || '') === coursesDeptFilter);
+    if (!visibleCourses.length) {
+      listEl.innerHTML = `<div class="empty-state"><strong>No courses found</strong>${state.courses.length ? 'No courses in this department yet.' : (fac ? 'Click "+ Add Course" to create one.' : 'No courses available yet.')}</div>`;
+    } else {
+      listEl.innerHTML = visibleCourses
+        .map((c) => {
+          const count = getRoster(c.id).length;
+          const active = c.id === manageCourseId;
+          const crBadge = isCourseCr(c.id) && !fac ? `<span class="badge badge-warning">CR</span>` : '';
+          const editors = getCourseEditors(c.id);
+          const crSummary = editors.length
+            ? `<div class="course-cr-chip" title="${esc(editors.map((e) => (e.crName || e.email) + (e.department ? ' · ' + e.department : '')).join(', '))}">CR: ${esc(editors.map((e) => e.crName || e.email.split('@')[0]).join(', '))}</div>`
+            : '';
+          return `
+            <div class="course-item ${active ? 'active' : ''}" data-select-course="${esc(c.id)}">
+              <div class="course-item-head">
+                <span class="course-item-code">${esc(c.code)}${c.semester ? ' · ' + esc(c.semester) : ''} ${crBadge}</span>
+                ${
+                  fac
+                    ? `<div class="course-item-actions">
+                        <button type="button" class="mini-icon-btn" data-edit-course="${esc(c.id)}" title="Edit course">Edit</button>
+                        <button type="button" class="mini-icon-btn danger" data-delete-course="${esc(c.id)}" title="Delete course">Delete</button>
+                      </div>`
+                    : ''
+                }
+              </div>
+              <div class="course-item-title">${esc(c.title)}</div>
+              <div class="course-faculty-line">${esc(c.facultyName || state.settings.instructor || 'Faculty unassigned')}</div>
+              <div class="course-item-meta">${c.department ? esc(c.department) + ' · ' : ''}${count} students · ${esc(c.room || 'No room')}</div>
+              ${crSummary}
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    const course = getCourse(manageCourseId);
+    const tbody = $('#rosterTableBody');
+    if (!course) {
+      $('#rosterTitle').textContent = 'Student Roster';
+      $('#rosterSubtitle').textContent = 'Create or select a course above';
+      $('#rosterCountLabel').textContent = '0 students';
+      tbody.innerHTML = '';
+      return;
+    }
+
+    $('#rosterTitle').textContent = `${course.code} — Student Roster`;
+    $('#rosterSubtitle').textContent = `${course.title}${course.semester ? ' · ' + course.semester : ''}${course.facultyName ? ' · ' + course.facultyName : ''}`;
+
+    const q = ($('#rosterSearchInput').value || '').trim().toLowerCase();
+    const sessions = getCourseSessions(course.id);
+    const th = getCourseThreshold(course);
+    const roster = getRoster(course.id)
+      .filter((st) => !q || st.name.toLowerCase().includes(q) || st.roll.toLowerCase().includes(q) || (st.email || '').toLowerCase().includes(q))
+      .sort((a, b) => a.roll.localeCompare(b.roll, undefined, { numeric: true }));
+
+    $('#rosterCountLabel').textContent = `${roster.length} student${roster.length === 1 ? '' : 's'}`;
+
+    if (!roster.length) {
+      tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state"><strong>No students found</strong>${fac ? 'Add a student manually or use Bulk Import CSV.' : 'No students enrolled yet.'}</div></td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = roster
+      .map((st) => {
+        const stats = getStudentStats(course.id, st.id, sessions);
+        const badge = eligibilityBadge(stats.rate, th);
+        return `
+          <tr>
+            <td class="col-roll">${esc(st.roll)}</td>
+            <td><strong>${esc(st.name)}</strong></td>
+            <td style="color:var(--text-muted)">${esc(st.email || '—')}</td>
+            <td class="tabular">${stats.rate !== null ? `${stats.P + stats.L}/${stats.P + stats.A + stats.L} (${stats.rate.toFixed(0)}%)` : '—'}</td>
+            <td><span class="badge ${badge.cls}">${badge.label}</span></td>
+            <td class="text-right">
+              ${
+                fac
+                  ? `<button class="btn btn-ghost btn-sm" data-edit-student="${esc(st.id)}">Edit</button>
+                     <button class="btn btn-ghost btn-sm" style="color:var(--absent)" data-delete-student="${esc(st.id)}">Remove</button>`
+                  : '<span class="muted-meta">—</span>'
+              }
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
+  }
+
+  function populateFacultySuggestions() {
+    const dl = $('#facultyOptions');
+    if (!dl) return;
+    const names = [...new Set([
+      state.settings.instructor,
+      ...state.courses.map((c) => c.facultyName),
+    ].filter(Boolean))].sort();
+    dl.innerHTML = names.map((n) => `<option value="${esc(n)}"></option>`).join('');
+  }
+
+  function renderFacultyView() {
+    const fac = isFaculty();
+    $('#facultyAddCourseBtn').classList.toggle('hidden', !fac);
+
+    const filterSel = $('#facultyDeptFilter');
+    const prevDept = filterSel.value || 'all';
+    const depts = [...new Set(state.courses.map((c) => c.department || 'Unassigned Department'))].sort();
+    filterSel.innerHTML = `<option value="all">All Departments</option>` + depts.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+    filterSel.value = depts.includes(prevDept) ? prevDept : 'all';
+
+    const activeDept = filterSel.value;
+    const q = ($('#facultySearchInput').value || '').trim().toLowerCase();
+
+    const filteredCourses = state.courses.filter((c) => {
+      const dept = c.department || 'Unassigned Department';
+      if (activeDept !== 'all' && dept !== activeDept) return false;
+      if (q) {
+        const hay = `${c.facultyName || ''} ${c.facultyEmail || ''} ${c.code} ${c.title} ${dept} ${c.semester || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const grid = $('#facultyDirectoryGrid');
+    if (!filteredCourses.length) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><strong>No faculty or subjects found</strong>${fac ? 'Click "+ Assign Subject" to add a subject with its faculty member.' : 'Try adjusting your search or department filter.'}</div>`;
+      return;
+    }
+
+    // Group subjects by faculty name
+    const grouped = {};
+    filteredCourses.forEach((c) => {
+      const name = (c.facultyName || state.settings.instructor || 'Unassigned Faculty').trim();
+      if (!grouped[name]) {
+        grouped[name] = {
+          name,
+          email: c.facultyEmail || '',
+          departments: new Set(),
+          courses: [],
+        };
+      }
+      if (!grouped[name].email && c.facultyEmail) grouped[name].email = c.facultyEmail;
+      if (c.department) grouped[name].departments.add(c.department);
+      grouped[name].courses.push(c);
+    });
+
+    grid.innerHTML = Object.values(grouped)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((f) => {
+        const subjRows = f.courses
+          .map((c) => {
+            const rosterCount = getRoster(c.id).length;
+            const crList = getCourseEditors(c.id);
+            const crText = crList.length ? ` · CR: ${crList.map((e) => e.crName || e.email.split('@')[0]).join(', ')}` : '';
+            return `
+              <div class="faculty-subj-row">
+                <div class="faculty-subj-main">
+                  <div class="faculty-subj-title">${esc(c.code)}${c.semester ? ' · ' + esc(c.semester) : ''} — ${esc(c.title)}</div>
+                  <div class="faculty-subj-meta">${esc(c.department || 'No dept')} · ${rosterCount} students${esc(crText)}</div>
+                </div>
+                <div class="faculty-subj-actions">
+                  ${fac ? `<button type="button" class="btn btn-ghost btn-sm" data-edit-course-from-fac="${esc(c.id)}">Edit</button>` : ''}
+                  <button type="button" class="btn btn-secondary btn-sm" data-take-course="${esc(c.id)}">Roll</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+        return `
+          <div class="faculty-card">
+            <div class="faculty-card-head">
+              <div class="faculty-avatar">${esc(initials(f.name))}</div>
+              <div class="faculty-card-info">
+                <div class="faculty-card-name">${esc(f.name)}</div>
+                <div class="faculty-card-meta">${esc(f.email || Array.from(f.departments).join(', ') || 'Faculty')}</div>
+              </div>
+              <span class="badge badge-info">${f.courses.length} subject${f.courses.length === 1 ? '' : 's'}</span>
+            </div>
+            <div class="faculty-subjects-list">${subjRows}</div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  // Course & Student Modals
+  function openCourseModal(courseId) {
+    populateFacultySuggestions();
+    const form = $('#courseForm');
+    form.reset();
+    if (courseId) {
+      const c = getCourse(courseId);
+      if (!c) return;
+      $('#courseModalTitle').textContent = 'Edit Course';
+      $('#courseEditId').value = c.id;
+      $('#courseCodeInput').value = c.code;
+      $('#courseSemesterInput').value = c.semester || 'Sem 5';
+      $('#courseTitleInput').value = c.title;
+      $('#courseDeptInput').value = c.department || state.settings.department || '';
+      $('#courseFacultyInput').value = c.facultyName || state.settings.instructor || '';
+      $('#courseFacultyEmailInput').value = c.facultyEmail || '';
+      $('#courseRoomInput').value = c.room || '';
+      $('#courseThresholdInput').value = getCourseThreshold(c);
+      $('#courseScheduleInput').value = c.schedule || '';
+      $('#courseCreditsInput').value = c.credits || 4;
+    } else {
+      $('#courseModalTitle').textContent = 'Add New Course';
+      $('#courseEditId').value = '';
+      $('#courseSemesterInput').value = 'Sem 5';
+      $('#courseDeptInput').value = state.settings.department || '';
+      $('#courseFacultyInput').value = state.settings.instructor || '';
+      $('#courseFacultyEmailInput').value = '';
+      $('#courseThresholdInput').value = state.settings.defaultThreshold || 75;
+    }
+    $('#courseModal').classList.remove('hidden');
+  }
+
+  function openStudentModal(studentId) {
+    if (!manageCourseId) {
+      toast('Select or create a course first.', 'error');
+      return;
+    }
+    $('#studentForm').reset();
+    if (studentId) {
+      const st = getRoster(manageCourseId).find((s) => s.id === studentId);
+      if (!st) return;
+      $('#studentModalTitle').textContent = 'Edit Student';
+      $('#studentEditId').value = st.id;
+      $('#studentRollInput').value = st.roll;
+      $('#studentYearInput').value = st.year || '';
+      $('#studentNameInput').value = st.name;
+      $('#studentEmailInput').value = st.email || '';
+    } else {
+      $('#studentModalTitle').textContent = 'Add Student';
+      $('#studentEditId').value = '';
+    }
+    $('#studentModal').classList.remove('hidden');
+  }
+
+  function parseBulkLines(text) {
+    const lines = String(text || '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const parsed = [];
+    const existingRolls = new Set(getRoster(manageCourseId).map((s) => s.roll.toLowerCase()));
+    let skipped = 0;
+
+    lines.forEach((line) => {
+      // Skip common CSV header rows
+      if (/^roll\s*(no|number)?\s*,/i.test(line)) return;
+      const parts = line.split(/,|\t/).map((p) => p.trim().replace(/^"|"$/g, ''));
+      if (parts.length < 2 || !parts[0] || !parts[1]) {
+        skipped += 1;
+        return;
+      }
+      if (existingRolls.has(parts[0].toLowerCase())) {
+        skipped += 1;
+        return;
+      }
+      existingRolls.add(parts[0].toLowerCase());
+      parsed.push({
+        id: createId('stu'),
+        roll: parts[0],
+        name: parts[1],
+        email: parts[2] || '',
+        year: parts[3] || '',
+      });
+    });
+
+    return { parsed, skipped };
+  }
+
+  function updateBulkPreview() {
+    const { parsed, skipped } = parseBulkLines($('#bulkCsvTextarea').value);
+    const el = $('#bulkImportPreview');
+    if (!parsed.length && !skipped) {
+      el.textContent = 'Paste student rows above to preview import counts.';
+    } else {
+      el.innerHTML = `Ready to import <strong>${parsed.length}</strong> new student(s). ${skipped ? `<span style="color:var(--late)">${skipped} duplicate or invalid line(s) will be skipped.</span>` : ''}`;
+    }
+  }
+
+  // ================= Reports & Print View =================
+  function renderReports() {
+    const courseId = $('#reportCourseSelect').value || state.activeCourseId || state.courses[0]?.id;
+    const course = getCourse(courseId);
+    if (!course) {
+      $('#reportTableBody').innerHTML = `<tr><td colspan="9"><div class="empty-state"><strong>No course available</strong>Add a course to generate reports.</div></td></tr>`;
+      return;
+    }
+
+    const fromDate = $('#reportFromDate').value || '';
+    const toDate = $('#reportToDate').value || '';
+    const statusFilter = $('#reportFilterStatus').value || 'all';
+    const th = getCourseThreshold(course);
+
+    const sessions = getCourseSessions(course.id, fromDate, toDate);
+    const roster = getRoster(course.id).sort((a, b) => a.roll.localeCompare(b.roll, undefined, { numeric: true }));
+
+    $('#reportCollegeName').textContent = state.settings.institution || 'College Attendance Report';
+    $('#reportMetaGrid').innerHTML = `
+      <span><strong>Course:</strong> ${esc(course.code)} — ${esc(course.title)}${course.semester ? ' (' + esc(course.semester) + ')' : ''}</span>
+      <span><strong>Faculty:</strong> ${esc(course.facultyName || state.settings.instructor || '—')}</span>
+      <span><strong>Term:</strong> ${esc(state.settings.term || '—')}</span>
+      <span><strong>Date Range:</strong> ${fromDate || toDate ? `${esc(fromDate || 'Start')} to ${esc(toDate || 'Today')}` : 'All recorded sessions'}</span>
+      <span><strong>Minimum Required:</strong> ${th}%</span>
+    `;
+
+    const rows = roster.map((st) => {
+      const stats = getStudentStats(course.id, st.id, sessions);
+      const badge = eligibilityBadge(stats.rate, th);
+      return { st, stats, badge };
+    });
+
+    const filteredRows = rows.filter((r) => statusFilter === 'all' || r.badge.key === statusFilter);
+    const eligibleCount = rows.filter((r) => r.badge.key === 'eligible').length;
+    const shortageCount = rows.filter((r) => r.badge.key === 'shortage').length;
+    const avgRate = rows.filter((r) => r.stats.rate !== null);
+    const classAvg = avgRate.length ? avgRate.reduce((a, b) => a + b.stats.rate, 0) / avgRate.length : null;
+
+    $('#reportSummaryStrip').innerHTML = `
+      <div class="rep-stat"><span>Sessions Held</span><strong>${sessions.length}</strong></div>
+      <div class="rep-stat"><span>Class Average</span><strong>${classAvg !== null ? classAvg.toFixed(1) + '%' : '—'}</strong></div>
+      <div class="rep-stat"><span>Eligible (≥ ${th + 10}%)</span><strong style="color:var(--present)">${eligibleCount}</strong></div>
+      <div class="rep-stat"><span>Shortage (&lt; ${th}%)</span><strong style="color:var(--absent)">${shortageCount}</strong></div>
+    `;
+
+    if (!filteredRows.length) {
+      $('#reportTableBody').innerHTML = `<tr><td colspan="9"><div class="empty-state"><strong>No matching records</strong>Try adjusting your date range or eligibility filter.</div></td></tr>`;
+      return;
+    }
+
+    $('#reportTableBody').innerHTML = filteredRows
+      .map(
+        ({ st, stats, badge }) => `
+        <tr>
+          <td class="col-roll">${esc(st.roll)}</td>
+          <td><strong>${esc(st.name)}</strong></td>
+          <td class="text-center tabular">${stats.P}</td>
+          <td class="text-center tabular">${stats.L}</td>
+          <td class="text-center tabular">${stats.E}</td>
+          <td class="text-center tabular">${stats.A}</td>
+          <td class="text-center tabular">${stats.P + stats.A + stats.L}</td>
+          <td class="text-center tabular"><strong>${stats.rate !== null ? stats.rate.toFixed(1) + '%' : '—'}</strong></td>
+          <td><span class="badge ${badge.cls}">${badge.label}</span></td>
+        </tr>
+      `
+      )
+      .join('');
+  }
+
+  function exportReportSummaryCsv() {
+    const courseId = $('#reportCourseSelect').value || state.activeCourseId;
+    const course = getCourse(courseId);
+    if (!course) return;
+    const fromDate = $('#reportFromDate').value || '';
+    const toDate = $('#reportToDate').value || '';
+    const th = getCourseThreshold(course);
+    const sessions = getCourseSessions(course.id, fromDate, toDate);
+    const roster = getRoster(course.id);
+
+    const header = ['Roll No', 'Student Name', 'Present', 'Late', 'Excused', 'Absent', 'Total Classes', 'Attendance %', 'Eligibility'];
+    const rows = roster.map((st) => {
+      const stats = getStudentStats(course.id, st.id, sessions);
+      const badge = eligibilityBadge(stats.rate, th);
+      return [st.roll, st.name, stats.P, stats.L, stats.E, stats.A, stats.P + stats.A + stats.L, stats.rate !== null ? stats.rate.toFixed(1) : '', badge.label];
+    });
+    const csv = [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+    downloadFile(`${course.code}_attendance_summary.csv`, csv, 'text/csv;charset=utf-8;');
+    toast(`Downloaded ${course.code} summary CSV.`, 'success');
+  }
+
+  // ================= Settings View =================
+  function renderSettings() {
+    $('#settingInstitution').value = state.settings.institution || '';
+    $('#settingDepartment').value = state.settings.department || '';
+    $('#settingTerm').value = state.settings.term || '';
+    $('#settingInstructor').value = state.settings.instructor || '';
+    $('#settingThreshold').value = state.settings.defaultThreshold ?? 75;
+    $('#settingLateWeight').value = String(state.settings.lateWeight ?? 1);
+    $('#settingExcusedPolicy').value = state.settings.excusedPolicy || 'exclude';
+
+    const fac = isFaculty();
+    $$('#settingsForm input, #settingsForm select, #settingsForm button[type="submit"]').forEach((el) => {
+      el.disabled = !fac;
+    });
+
+    // Departments manager chips
+    const deptWrap = $('#deptChipsContainer');
+    if (deptWrap) {
+      const depts = getAllDepartments();
+      const customSet = new Set(state.departments || []);
+      deptWrap.innerHTML = depts.length
+        ? depts
+            .map(
+              (d) => `
+              <span class="dept-chip">
+                <span>${esc(d)}</span>
+                ${fac && customSet.has(d) ? `<button type="button" class="dept-chip-del" data-remove-dept="${esc(d)}" title="Remove department">&times;</button>` : ''}
+              </span>
+            `
+            )
+            .join('')
+        : `<span class="muted-meta">No departments added yet.</span>`;
+    }
+
+    // Cloud DB connection card
+    if (backend) {
+      const cfg = backend.getConfig();
+      $('#cfgSupabaseUrl').value = cfg.url || '';
+      $('#cfgSupabaseKey').value = cfg.anonKey || '';
+      const badge = $('#cloudConnBadge');
+      if (isCloud()) {
+        badge.className = 'badge badge-success';
+        badge.textContent = cfg.source === 'config.js' ? 'Connected (config.js)' : 'Connected';
+        $('#cloudCardSubtitle').textContent = `Connected to ${cfg.url}`;
+      } else {
+        badge.className = 'badge badge-neutral';
+        badge.textContent = 'Local Mode';
+        $('#cloudCardSubtitle').textContent = 'Connect Postgres + Auth so Faculty & Class CRs sync across devices';
+      }
+      $('#pushLocalToCloudBtn').classList.toggle('hidden', !(isCloud() && isFaculty()));
+    }
+
+    // Admin Role Management
+    const adminCard = $('#adminRolesCard');
+    if (isCloud() && isAdmin()) {
+      adminCard.classList.remove('hidden');
+      loadAdminProfiles();
+    } else {
+      adminCard.classList.add('hidden');
+    }
+  }
+
+  // ================= Cloud Auth, CR Management & Sync Helpers =================
+  function openAuthModal() {
+    $('#authErrorBox').classList.add('hidden');
+    $('#authSuccessBox').classList.add('hidden');
+    $('#authUnconfiguredNotice').classList.toggle('hidden', isCloud());
+    setAuthMode('signin');
+    $('#authModal').classList.remove('hidden');
+  }
+
+  function setAuthMode(mode) {
+    auth.mode = mode;
+    $$('#authModeToggle .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.authMode === mode));
+    $('#authNameField').classList.toggle('hidden', mode !== 'signup');
+    $('#authSubmitBtn').textContent = mode === 'signup' ? 'Create Account' : 'Sign In';
+    $('#authModalTitle').textContent = mode === 'signup' ? 'Create RollCall Account' : 'Sign In to RollCall Cloud';
+  }
+
+  function openCrModal() {
+    const course = getCourse(manageCourseId);
+    if (!course) return;
+    $('#crModalSubtitle').textContent = `${course.code} — ${course.title}: enter the Class CR's department, semester, name, and email.`;
+    $('#crDeptInput').value = course.department || state.settings.department || '';
+    $('#crSemesterInput').value = course.semester || 'Sem 5';
+    $('#crNameInput').value = '';
+    $('#crEmailInput').value = '';
+    $('#crDeptFilter').value = 'all';
+    renderCrList();
+    $('#crModal').classList.remove('hidden');
+  }
+
+  function renderCrList() {
+    const list = getCourseEditors(manageCourseId);
+    const filterSel = $('#crDeptFilter');
+    const prevFilter = filterSel.value || 'all';
+
+    // Collect distinct departments across this course's CRs
+    const depts = [...new Set(list.map((e) => e.department || 'Unassigned Department'))].sort();
+    filterSel.innerHTML = `<option value="all">All Departments</option>` + depts.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+    if (depts.includes(prevFilter)) filterSel.value = prevFilter;
+    else filterSel.value = 'all';
+
+    const activeFilter = filterSel.value;
+    const filtered = activeFilter === 'all' ? list : list.filter((e) => (e.department || 'Unassigned Department') === activeFilter);
+    $('#crCountLabel').textContent = `${filtered.length} CR${filtered.length === 1 ? '' : 's'} assigned${activeFilter !== 'all' ? ' in ' + activeFilter : ''}`;
+
+    const el = $('#crListContainer');
+    if (!filtered.length) {
+      el.innerHTML = `<div class="empty-state" style="padding:20px;"><strong>No Class CRs assigned yet</strong>Add a department, CR name, and college email above.</div>`;
+      return;
+    }
+
+    // Group CRs by department
+    const grouped = {};
+    filtered.forEach((ed) => {
+      const dept = ed.department || 'Unassigned Department';
+      if (!grouped[dept]) grouped[dept] = [];
+      grouped[dept].push(ed);
+    });
+
+    el.innerHTML = Object.keys(grouped)
+      .sort()
+      .map(
+        (dept) => `
+        <div class="cr-dept-group">
+          <div class="cr-dept-heading">${esc(dept)}</div>
+          ${grouped[dept]
+            .map(
+              (ed) => `
+              <div class="cr-item">
+                <div class="cr-item-main">
+                  <strong>${esc(ed.crName || ed.email.split('@')[0])}</strong>
+                  <span>${esc(ed.email)}${ed.semester ? ' · ' + esc(ed.semester) : ''}</span>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" style="color:var(--absent)" data-revoke-cr="${esc(ed.id)}">Remove</button>
+              </div>
+            `
+            )
+            .join('')}
+        </div>
+      `
+      )
+      .join('');
+  }
+
+  async function loadAdminProfiles() {
+    const tbody = $('#adminProfilesBody');
+    if (!isCloud() || !isAdmin()) return;
+    tbody.innerHTML = `<tr><td colspan="4" class="muted-meta">Loading users...</td></tr>`;
+    try {
+      const profiles = await backend.listProfiles();
+      tbody.innerHTML = profiles
+        .map(
+          (p) => `
+          <tr>
+            <td><strong>${esc(p.full_name || '—')}</strong></td>
+            <td>${esc(p.email)}</td>
+            <td><span class="role-badge ${esc(p.role)}">${esc(p.role)}</span></td>
+            <td class="text-right">
+              <select class="select-control compact" data-set-user-role="${esc(p.id)}" ${p.id === auth.user?.id ? 'disabled title="You cannot demote yourself"' : ''}>
+                <option value="student" ${p.role === 'student' ? 'selected' : ''}>Student (Read-Only)</option>
+                <option value="faculty" ${p.role === 'faculty' ? 'selected' : ''}>Faculty</option>
+                <option value="admin" ${p.role === 'admin' ? 'selected' : ''}>Admin</option>
+              </select>
+            </td>
+          </tr>
+        `
+        )
+        .join('');
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="4" style="color:var(--absent)">Failed to load users: ${esc(err.message)}</td></tr>`;
+    }
+  }
+
+  async function syncFromCloud(showToast = false) {
+    if (!isCloud() || !auth.user) return;
+    auth.syncing = true;
+    syncShellLabels();
+    try {
+      const access = await backend.loadUserAccess(auth.user);
+      auth.profile = access.profile;
+      auth.role = access.role;
+      auth.crCourseIds = access.crCourseIds;
+
+      const remote = await backend.fetchAllData();
+      state.isDemo = false;
+      if (remote.settings) {
+        state.settings = { ...state.settings, ...remote.settings, theme: state.settings.theme };
+      }
+      state.courses = remote.courses;
+      state.studentsByCourse = remote.studentsByCourse;
+      state.courseEditorsByCourse = remote.courseEditorsByCourse;
+      state.sessions = remote.sessions;
+      if (!state.activeCourseId || !getCourse(state.activeCourseId)) {
+        state.activeCourseId = state.courses[0]?.id || null;
+      }
+      manageCourseId = state.activeCourseId;
+      if (draft.courseId && !getCourse(draft.courseId)) draft.courseId = state.activeCourseId;
+      if (draft.courseId) loadSessionIntoDraft(draft.courseId, draft.date, getCourse(draft.courseId)?.defaultSlot);
+
+      auth.syncing = false;
+      syncShellLabels();
+      renderCurrentView();
+      if (showToast) toast('Synced latest attendance records from Supabase.', 'success');
+    } catch (err) {
+      auth.syncing = false;
+      syncShellLabels();
+      toast(`Cloud sync error: ${err.message || err}`, 'error');
+    }
+  }
+
+  // ================= Event Listeners =================
+  function bindEvents() {
+    // Navigation
+    $$('.nav-item').forEach((btn) => {
+      btn.addEventListener('click', () => navigateTo(btn.dataset.view));
+    });
+    document.addEventListener('click', (e) => {
+      const gotoBtn = e.target.closest('[data-goto]');
+      if (gotoBtn) navigateTo(gotoBtn.dataset.goto);
+
+      const takeBtn = e.target.closest('[data-take-course]');
+      if (takeBtn) {
+        const cid = takeBtn.dataset.takeCourse;
+        const course = getCourse(cid);
+        state.activeCourseId = cid;
+        saveState(state);
+        loadSessionIntoDraft(cid, getTodayISO(), course?.defaultSlot);
+        syncShellLabels();
+        navigateTo('take');
+      }
+
+      const closeBtn = e.target.closest('[data-close]');
+      if (closeBtn) {
+        $(`#${closeBtn.dataset.close}`).classList.add('hidden');
+      }
+    });
+
+    // Close modal when clicking backdrop
+    $$('.modal-overlay').forEach((overlay) => {
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) overlay.classList.add('hidden');
+      });
+    });
+
+    // Mobile sidebar drawer
+    $('#menuToggleBtn').addEventListener('click', () => $('#appShell').classList.add('sidebar-open'));
+    $('#sidebarCloseBtn').addEventListener('click', () => $('#appShell').classList.remove('sidebar-open'));
+    $('#sidebarBackdrop').addEventListener('click', () => $('#appShell').classList.remove('sidebar-open'));
+
+    // Topbar controls
+    $('#globalCourseSelect').addEventListener('change', (e) => {
+      setActiveCourse(e.target.value);
+      loadSessionIntoDraft(e.target.value, draft.date, getCourse(e.target.value)?.defaultSlot);
+      if (currentView === 'take') renderTakeAttendance();
+    });
+
+    $('#themeToggleBtn').addEventListener('click', () => {
+      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+    });
+
+    $('#quickTakeBtn').addEventListener('click', () => {
+      const cid = state.activeCourseId || state.courses[0]?.id;
+      if (cid) loadSessionIntoDraft(cid, getTodayISO(), getCourse(cid)?.defaultSlot);
+      navigateTo('take');
+    });
+
+    // Dashboard trend toggle
+    $$('#trendScopeToggle .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        $$('#trendScopeToggle .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        trendScope = btn.dataset.scope;
+        renderTrendChart();
+      });
+    });
+
+    // Department filters across views
+    $('#dashDeptFilter').addEventListener('change', (e) => {
+      dashDeptFilter = e.target.value;
+      renderDashboard();
+    });
+    $('#takeDeptSelect').addEventListener('change', (e) => {
+      takeDeptFilter = e.target.value;
+      syncShellLabels();
+      const filtered = takeDeptFilter === 'all'
+        ? state.courses
+        : state.courses.filter((c) => (c.department || '') === takeDeptFilter);
+      if (filtered.length) {
+        if (!filtered.some((c) => c.id === draft.courseId)) {
+          loadSessionIntoDraft(filtered[0].id, $('#takeDateInput').value, filtered[0].defaultSlot);
+        }
+        renderTakeAttendance();
+      } else {
+        draft.courseId = null;
+        renderTakeAttendance();
+      }
+    });
+    $('#coursesDeptFilter').addEventListener('change', (e) => {
+      coursesDeptFilter = e.target.value;
+      const filtered = coursesDeptFilter === 'all'
+        ? state.courses
+        : state.courses.filter((c) => (c.department || '') === coursesDeptFilter);
+      if (filtered.length && !filtered.some((c) => c.id === manageCourseId)) {
+        manageCourseId = filtered[0].id;
+      }
+      renderCoursesView();
+    });
+    $('#addDeptForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!isFaculty()) { toast('Faculty only.', 'error'); return; }
+      const name = $('#newDeptInput').value.trim();
+      if (!name) return;
+      if (!Array.isArray(state.departments)) state.departments = [...DEFAULT_DEPARTMENTS];
+      if (state.departments.some((d) => d.toLowerCase() === name.toLowerCase())) {
+        toast('This department already exists.', 'error');
+        return;
+      }
+      state.departments.push(name);
+      saveState(state);
+      $('#newDeptInput').value = '';
+      syncDepartmentControls();
+      renderSettings();
+      toast(`Added department "${name}".`, 'success');
+    });
+    $('#deptChipsContainer').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-remove-dept]');
+      if (!btn || !isFaculty()) return;
+      const target = btn.dataset.removeDept;
+      state.departments = (state.departments || []).filter((d) => d !== target);
+      saveState(state);
+      syncDepartmentControls();
+      renderSettings();
+      toast(`Removed "${target}" from department list.`, 'info');
+    });
+
+    // Take Attendance controls
+    $('#takeCourseSelect').addEventListener('change', (e) => {
+      const cid = e.target.value;
+      state.activeCourseId = cid;
+      saveState(state);
+      loadSessionIntoDraft(cid, $('#takeDateInput').value, getCourse(cid)?.defaultSlot);
+      syncShellLabels();
+      renderTakeAttendance();
+    });
+    $('#takeDateInput').addEventListener('change', (e) => {
+      loadSessionIntoDraft(draft.courseId, e.target.value, draft.slot);
+      renderTakeAttendance();
+    });
+    $('#takeSlotSelect').addEventListener('change', (e) => {
+      loadSessionIntoDraft(draft.courseId, draft.date, e.target.value);
+      renderTakeAttendance();
+    });
+    $('#takeTopicInput').addEventListener('input', (e) => {
+      draft.topic = e.target.value;
+      draft.dirty = true;
+      updateTallyBar();
+    });
+    $('#takeSearchInput').addEventListener('input', (e) => {
+      draft.search = e.target.value;
+      draft.activeRowIdx = 0;
+      renderTakeRows();
+    });
+    $('#takeSortSelect').addEventListener('change', (e) => {
+      draft.sort = e.target.value;
+      renderTakeRows();
+    });
+    $$('#takeStatusFilters .pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        $$('#takeStatusFilters .pill').forEach((p) => p.classList.toggle('active', p === pill));
+        draft.filter = pill.dataset.filter;
+        draft.activeRowIdx = 0;
+        renderTakeRows();
+      });
+    });
+
+    $('#markAllPresentBtn').addEventListener('click', () => {
+      getFilteredDraftStudents().forEach((item) => {
+        draft.records[item.student.id] = 'P';
+      });
+      draft.dirty = true;
+      renderTakeRows();
+      updateTallyBar();
+      toast('Marked all visible students Present.', 'info');
+    });
+    $('#markAllAbsentBtn').addEventListener('click', () => {
+      getFilteredDraftStudents().forEach((item) => {
+        draft.records[item.student.id] = 'A';
+      });
+      draft.dirty = true;
+      renderTakeRows();
+      updateTallyBar();
+      toast('Marked all visible students Absent.', 'info');
+    });
+    $('#clearMarksBtn').addEventListener('click', () => {
+      draft.records = {};
+      draft.dirty = true;
+      renderTakeRows();
+      updateTallyBar();
+    });
+    $('#saveSessionBtn').addEventListener('click', saveCurrentSession);
+    $('#focusRollCallBtn').addEventListener('click', openFocusMode);
+
+    // Table row interactions in Take Attendance
+    $('#takeAttendanceBody').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-set-status]');
+      if (btn) {
+        const row = btn.closest('tr');
+        if (row) draft.activeRowIdx = Number(row.dataset.rowIdx || 0);
+        setStudentMark(btn.dataset.sid, btn.dataset.setStatus, false);
+        return;
+      }
+      const row = e.target.closest('tr[data-row-idx]');
+      if (row) {
+        draft.activeRowIdx = Number(row.dataset.rowIdx);
+        $$('#takeAttendanceBody tr').forEach((tr) => tr.classList.toggle('active-row', tr === row));
+      }
+    });
+    $('#takeAttendanceBody').addEventListener('input', (e) => {
+      if (e.target.matches('[data-note-sid]')) {
+        draft.notes[e.target.dataset.noteSid] = e.target.value;
+        draft.dirty = true;
+        updateTallyBar();
+      }
+    });
+
+    // Focus modal buttons
+    $$('.focus-btn').forEach((btn) => {
+      btn.addEventListener('click', () => markInFocusMode(btn.dataset.status));
+    });
+    $('#focusPrevBtn').addEventListener('click', () => {
+      focusIndex = Math.max(0, focusIndex - 1);
+      renderFocusCard();
+    });
+    $('#focusNextBtn').addEventListener('click', () => {
+      const list = getFilteredDraftStudents();
+      focusIndex = Math.min(list.length - 1, focusIndex + 1);
+      renderFocusCard();
+    });
+
+    // Register controls
+    $('#registerCourseSelect').addEventListener('change', (e) => {
+      state.activeCourseId = e.target.value;
+      saveState(state);
+      syncShellLabels();
+      renderRegister();
+    });
+    $$('#registerViewToggle .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        $$('#registerViewToggle .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        registerSubView = btn.dataset.subview;
+        renderRegister();
+      });
+    });
+    $('#exportRegisterCsvBtn').addEventListener('click', () => {
+      exportCourseMatrixCsv($('#registerCourseSelect').value || state.activeCourseId);
+    });
+
+    $('#view-register').addEventListener('click', async (e) => {
+      const cell = e.target.closest('[data-cycle-sid]');
+      if (cell) {
+        const order = ['P', 'A', 'L', 'E'];
+        const ses = state.sessions.find((s) => s.id === cell.dataset.cycleSes);
+        if (!ses) return;
+        if (!canEditAttendance(ses.courseId)) {
+          toast('Only Faculty or an assigned Class CR can edit this course.', 'error');
+          return;
+        }
+        const prev = ses.records[cell.dataset.cycleSid];
+        const next = order[(order.indexOf(prev) + 1) % order.length];
+        ses.records[cell.dataset.cycleSid] = next;
+        ses.updatedAt = new Date().toISOString();
+        if (isCloud()) {
+          try {
+            await backend.upsertSession(ses, auth.user?.id);
+          } catch (err) {
+            ses.records[cell.dataset.cycleSid] = prev;
+            toast(`Failed to update cell: ${err.message || err}`, 'error');
+            renderRegister();
+            return;
+          }
+        }
+        saveState(state);
+        renderRegister();
+        return;
+      }
+
+      const editSes = e.target.closest('[data-edit-session]');
+      if (editSes) {
+        const ses = state.sessions.find((s) => s.id === editSes.dataset.editSession);
+        if (!ses) return;
+        state.activeCourseId = ses.courseId;
+        saveState(state);
+        loadSessionIntoDraft(ses.courseId, ses.date, ses.slot);
+        syncShellLabels();
+        navigateTo('take');
+        return;
+      }
+
+      const delSes = e.target.closest('[data-delete-session]');
+      if (delSes) {
+        if (!isFaculty()) {
+          toast('Only Faculty can delete attendance sessions.', 'error');
+          return;
+        }
+        const ses = state.sessions.find((s) => s.id === delSes.dataset.deleteSession);
+        if (!ses) return;
+        if (confirm(`Delete session on ${formatLongDate(ses.date)} (${ses.slot})?`)) {
+          if (isCloud()) {
+            try {
+              await backend.deleteSession(ses.id);
+            } catch (err) {
+              toast(`Failed to delete session: ${err.message || err}`, 'error');
+              return;
+            }
+          }
+          state.sessions = state.sessions.filter((s) => s.id !== ses.id);
+          saveState(state);
+          renderRegister();
+          toast('Session deleted.', 'info');
+        }
+      }
+    });
+
+    // Courses & Students management
+    $('#addCourseBtn').addEventListener('click', () => openCourseModal(null));
+    $('#addStudentBtn').addEventListener('click', () => openStudentModal(null));
+    $('#bulkImportBtn').addEventListener('click', () => {
+      if (!manageCourseId) {
+        toast('Select or create a course first.', 'error');
+        return;
+      }
+      $('#bulkCsvTextarea').value = '';
+      updateBulkPreview();
+      $('#bulkImportModal').classList.remove('hidden');
+    });
+    $('#bulkCsvTextarea').addEventListener('input', updateBulkPreview);
+    $('#bulkCsvFileInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        $('#bulkCsvTextarea').value = String(reader.result || '');
+        updateBulkPreview();
+      };
+      reader.readAsText(file);
+    });
+    $('#confirmBulkImportBtn').addEventListener('click', async () => {
+      if (!isFaculty()) { toast('Faculty only.', 'error'); return; }
+      const { parsed, skipped } = parseBulkLines($('#bulkCsvTextarea').value);
+      if (!parsed.length) {
+        toast('No valid new students to import.', 'error');
+        return;
+      }
+      if (isCloud()) {
+        try {
+          await backend.bulkInsertStudents(manageCourseId, parsed);
+        } catch (err) {
+          toast(`Import failed: ${err.message || err}`, 'error');
+          return;
+        }
+      }
+      state.studentsByCourse[manageCourseId] = [...getRoster(manageCourseId), ...parsed];
+      saveState(state);
+      $('#bulkImportModal').classList.add('hidden');
+      renderCoursesView();
+      toast(`Imported ${parsed.length} student(s)${skipped ? ` (${skipped} skipped)` : ''}.`, 'success');
+    });
+
+    $('#rosterSearchInput').addEventListener('input', renderCoursesView);
+
+    $('#courseManageList').addEventListener('click', async (e) => {
+      const editBtn = e.target.closest('[data-edit-course]');
+      if (editBtn) {
+        e.stopPropagation();
+        if (!isFaculty()) return;
+        openCourseModal(editBtn.dataset.editCourse);
+        return;
+      }
+      const delBtn = e.target.closest('[data-delete-course]');
+      if (delBtn) {
+        e.stopPropagation();
+        if (!isFaculty()) return;
+        const cid = delBtn.dataset.deleteCourse;
+        const c = getCourse(cid);
+        if (c && confirm(`Delete course "${c.code} — ${c.title}" and all its attendance history?`)) {
+          if (isCloud()) {
+            try {
+              await backend.deleteCourse(cid);
+            } catch (err) {
+              toast(`Delete failed: ${err.message || err}`, 'error');
+              return;
+            }
+          }
+          state.courses = state.courses.filter((x) => x.id !== cid);
+          delete state.studentsByCourse[cid];
+          state.sessions = state.sessions.filter((s) => s.courseId !== cid);
+          if (manageCourseId === cid) manageCourseId = state.courses[0]?.id || null;
+          if (state.activeCourseId === cid) state.activeCourseId = state.courses[0]?.id || null;
+          saveState(state);
+          syncShellLabels();
+          renderCoursesView();
+          toast('Course deleted.', 'info');
+        }
+        return;
+      }
+      const card = e.target.closest('[data-select-course]');
+      if (card) {
+        manageCourseId = card.dataset.selectCourse;
+        renderCoursesView();
+      }
+    });
+
+    $('#rosterTableBody').addEventListener('click', async (e) => {
+      const editBtn = e.target.closest('[data-edit-student]');
+      if (editBtn) {
+        if (!isFaculty()) return;
+        openStudentModal(editBtn.dataset.editStudent);
+        return;
+      }
+      const delBtn = e.target.closest('[data-delete-student]');
+      if (delBtn) {
+        if (!isFaculty()) return;
+        const sid = delBtn.dataset.deleteStudent;
+        const st = getRoster(manageCourseId).find((s) => s.id === sid);
+        if (st && confirm(`Remove ${st.name} (${st.roll}) from this course?`)) {
+          if (isCloud()) {
+            try {
+              await backend.deleteStudent(sid);
+            } catch (err) {
+              toast(`Remove failed: ${err.message || err}`, 'error');
+              return;
+            }
+          }
+          state.studentsByCourse[manageCourseId] = getRoster(manageCourseId).filter((s) => s.id !== sid);
+          saveState(state);
+          renderCoursesView();
+          toast('Student removed.', 'info');
+        }
+      }
+    });
+
+    // Faculty & Subjects directory controls
+    $('#facultySearchInput').addEventListener('input', renderFacultyView);
+    $('#facultyDeptFilter').addEventListener('change', renderFacultyView);
+    $('#facultyAddCourseBtn').addEventListener('click', () => openCourseModal(null));
+    $('#facultyDirectoryGrid').addEventListener('click', (e) => {
+      const editBtn = e.target.closest('[data-edit-course-from-fac]');
+      if (editBtn && isFaculty()) {
+        openCourseModal(editBtn.dataset.editCourseFromFac);
+      }
+    });
+
+    $('#courseForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!isFaculty()) { toast('Faculty only.', 'error'); return; }
+      const editId = $('#courseEditId').value;
+      const data = {
+        code: $('#courseCodeInput').value.trim(),
+        semester: $('#courseSemesterInput').value,
+        department: $('#courseDeptInput').value.trim(),
+        facultyName: $('#courseFacultyInput').value.trim(),
+        facultyEmail: $('#courseFacultyEmailInput').value.trim().toLowerCase(),
+        title: $('#courseTitleInput').value.trim(),
+        room: $('#courseRoomInput').value.trim(),
+        threshold: Math.max(1, Math.min(100, Number($('#courseThresholdInput').value) || 75)),
+        schedule: $('#courseScheduleInput').value.trim(),
+        credits: Number($('#courseCreditsInput').value) || 4,
+      };
+      let targetCourse;
+      if (editId) {
+        const existing = getCourse(editId);
+        targetCourse = { ...existing, ...data };
+      } else {
+        targetCourse = { id: createId('crs'), defaultSlot: 'Lecture 1 (09:00)', ...data };
+      }
+      if (isCloud()) {
+        try {
+          await backend.upsertCourse(targetCourse, auth.user?.id);
+        } catch (err) {
+          toast(`Save failed: ${err.message || err}`, 'error');
+          return;
+        }
+      }
+      if (editId) {
+        const idx = state.courses.findIndex((c) => c.id === editId);
+        if (idx !== -1) state.courses[idx] = targetCourse;
+        toast('Course updated.', 'success');
+      } else {
+        state.courses.push(targetCourse);
+        state.studentsByCourse[targetCourse.id] = [];
+        if (!state.courseEditorsByCourse) state.courseEditorsByCourse = {};
+        state.courseEditorsByCourse[targetCourse.id] = [];
+        manageCourseId = targetCourse.id;
+        if (!state.activeCourseId) state.activeCourseId = targetCourse.id;
+        toast(`Added ${targetCourse.code}.`, 'success');
+      }
+      saveState(state);
+      $('#courseModal').classList.add('hidden');
+      syncShellLabels();
+      if (currentView === 'faculty') renderFacultyView();
+      else renderCoursesView();
+    });
+
+    $('#studentForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!isFaculty()) { toast('Faculty only.', 'error'); return; }
+      const editId = $('#studentEditId').value;
+      const data = {
+        roll: $('#studentRollInput').value.trim(),
+        name: $('#studentNameInput').value.trim(),
+        email: $('#studentEmailInput').value.trim(),
+        year: $('#studentYearInput').value.trim(),
+      };
+      const roster = getRoster(manageCourseId);
+      let targetStudent;
+      if (editId) {
+        const existing = roster.find((s) => s.id === editId);
+        targetStudent = { ...existing, ...data };
+      } else {
+        if (roster.some((s) => s.roll.toLowerCase() === data.roll.toLowerCase())) {
+          toast('A student with this roll number already exists in this course.', 'error');
+          return;
+        }
+        targetStudent = { id: createId('stu'), ...data };
+      }
+      if (isCloud()) {
+        try {
+          await backend.upsertStudent(manageCourseId, targetStudent);
+        } catch (err) {
+          toast(`Save failed: ${err.message || err}`, 'error');
+          return;
+        }
+      }
+      if (editId) {
+        const idx = roster.findIndex((s) => s.id === editId);
+        if (idx !== -1) roster[idx] = targetStudent;
+        toast('Student updated.', 'success');
+      } else {
+        roster.push(targetStudent);
+        state.studentsByCourse[manageCourseId] = roster;
+        toast(`Added ${data.name}.`, 'success');
+      }
+      saveState(state);
+      $('#studentModal').classList.add('hidden');
+      renderCoursesView();
+    });
+
+    // Reports controls
+    $('#reportCourseSelect').addEventListener('change', (e) => {
+      state.activeCourseId = e.target.value;
+      saveState(state);
+      syncShellLabels();
+      renderReports();
+    });
+    ['#reportFromDate', '#reportToDate', '#reportFilterStatus'].forEach((sel) => {
+      $(sel).addEventListener('change', renderReports);
+    });
+    $('#clearReportFiltersBtn').addEventListener('click', () => {
+      $('#reportFromDate').value = '';
+      $('#reportToDate').value = '';
+      $('#reportFilterStatus').value = 'all';
+      renderReports();
+    });
+    $('#exportSummaryCsvBtn').addEventListener('click', exportReportSummaryCsv);
+    $('#printReportBtn').addEventListener('click', () => window.print());
+
+    // Settings controls
+    $('#settingsForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!isFaculty()) { toast('Only Faculty can update settings.', 'error'); return; }
+      const updated = {
+        ...state.settings,
+        institution: $('#settingInstitution').value.trim() || 'My College',
+        department: $('#settingDepartment').value.trim(),
+        term: $('#settingTerm').value.trim(),
+        instructor: $('#settingInstructor').value.trim(),
+        defaultThreshold: Math.max(1, Math.min(100, Number($('#settingThreshold').value) || 75)),
+        lateWeight: Number($('#settingLateWeight').value),
+        excusedPolicy: $('#settingExcusedPolicy').value,
+      };
+      if (isCloud()) {
+        try {
+          await backend.saveSettings(updated);
+        } catch (err) {
+          toast(`Failed to save cloud settings: ${err.message || err}`, 'error');
+          return;
+        }
+      }
+      state.settings = updated;
+      saveState(state);
+      syncShellLabels();
+      toast('Settings saved.', 'success');
+    });
+
+    // Cloud Auth, Sync, CR Management & Admin Role Events
+    $('#authActionBtn').addEventListener('click', async () => {
+      if (!isCloud()) {
+        navigateTo('settings');
+        setTimeout(() => $('#cfgSupabaseUrl')?.focus(), 80);
+        toast('Enter your Supabase URL & anon key below to connect.', 'info');
+        return;
+      }
+      if (auth.user) {
+        await backend.signOut();
+        auth.user = null;
+        auth.profile = null;
+        auth.role = 'anon';
+        auth.crCourseIds = [];
+        syncShellLabels();
+        renderCurrentView();
+        toast('Signed out.', 'info');
+      } else {
+        openAuthModal();
+      }
+    });
+
+    $('#cloudSyncBtn').addEventListener('click', () => syncFromCloud(true));
+
+    $$('#authModeToggle .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setAuthMode(btn.dataset.authMode));
+    });
+
+    $('#authForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!isCloud()) {
+        $('#authErrorBox').textContent = 'Connect a Supabase project first under Settings -> Cloud Database.';
+        $('#authErrorBox').classList.remove('hidden');
+        return;
+      }
+      const errBox = $('#authErrorBox');
+      const okBox = $('#authSuccessBox');
+      errBox.classList.add('hidden');
+      okBox.classList.add('hidden');
+      const email = $('#authEmailInput').value.trim();
+      const password = $('#authPasswordInput').value;
+      const fullName = $('#authNameInput').value.trim();
+      $('#authSubmitBtn').disabled = true;
+
+      try {
+        if (auth.mode === 'signup') {
+          const res = await backend.signUp(email, password, fullName);
+          if (res.session) {
+            auth.user = res.user;
+            $('#authModal').classList.add('hidden');
+            await syncFromCloud(true);
+          } else {
+            okBox.textContent = 'Account created! Check your email to confirm, then sign in.';
+            okBox.classList.remove('hidden');
+          }
+        } else {
+          const res = await backend.signIn(email, password);
+          auth.user = res.user;
+          $('#authModal').classList.add('hidden');
+          await syncFromCloud(true);
+        }
+      } catch (err) {
+        errBox.textContent = err.message || 'Authentication failed.';
+        errBox.classList.remove('hidden');
+      } finally {
+        $('#authSubmitBtn').disabled = false;
+      }
+    });
+
+    $('#manageCrsBtn').addEventListener('click', openCrModal);
+    $('#crDeptFilter').addEventListener('change', renderCrList);
+    $('#addCrForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!isFaculty() || !manageCourseId) return;
+      const department = $('#crDeptInput').value.trim();
+      const semester = $('#crSemesterInput').value;
+      const crName = $('#crNameInput').value.trim();
+      const email = $('#crEmailInput').value.trim().toLowerCase();
+      if (!department || !crName || !email) {
+        toast('Please enter department, CR name, and college email.', 'error');
+        return;
+      }
+      const existing = getCourseEditors(manageCourseId);
+      if (existing.some((x) => x.email.toLowerCase() === email)) {
+        toast('This email is already assigned as a CR for this course.', 'error');
+        return;
+      }
+      let added = { id: createId('cr'), courseId: manageCourseId, crName, department, semester, email, role: 'cr' };
+      if (isCloud()) {
+        try {
+          added = await backend.addCourseEditor(manageCourseId, { crName, department, semester, email }, auth.user?.id);
+        } catch (err) {
+          toast(`Could not assign CR: ${err.message || err}`, 'error');
+          return;
+        }
+      }
+      if (!state.courseEditorsByCourse) state.courseEditorsByCourse = {};
+      if (!state.courseEditorsByCourse[manageCourseId]) state.courseEditorsByCourse[manageCourseId] = [];
+      state.courseEditorsByCourse[manageCourseId].push(added);
+      saveState(state);
+      $('#crNameInput').value = '';
+      $('#crEmailInput').value = '';
+      renderCrList();
+      renderCoursesView();
+      toast(`Added ${crName} (${department}) as Class CR.`, 'success');
+    });
+    $('#crListContainer').addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-revoke-cr]');
+      if (!btn || !isFaculty()) return;
+      const edId = btn.dataset.revokeCr;
+      if (isCloud()) {
+        try {
+          await backend.removeCourseEditor(edId);
+        } catch (err) {
+          toast(`Could not remove CR: ${err.message || err}`, 'error');
+          return;
+        }
+      }
+      state.courseEditorsByCourse[manageCourseId] = getCourseEditors(manageCourseId).filter((x) => x.id !== edId);
+      saveState(state);
+      renderCrList();
+      renderCoursesView();
+      toast('Class CR removed.', 'info');
+    });
+
+    $('#cloudConfigForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!backend) {
+        toast('Supabase adapter failed to load.', 'error');
+        return;
+      }
+      const url = $('#cfgSupabaseUrl').value.trim();
+      const key = $('#cfgSupabaseKey').value.trim();
+      if (!url || !key) {
+        toast('Please enter both Supabase URL and Anon Key.', 'error');
+        return;
+      }
+      const ok = backend.saveBrowserConfig(url, key);
+      auth.cloudEnabled = ok;
+      if (!ok) {
+        toast('Could not initialize Supabase SDK. Check your internet connection and URL.', 'error');
+        return;
+      }
+      toast('Connected to Supabase! Sign in to sync.', 'success');
+      await bindCloudSession();
+      renderSettings();
+      syncShellLabels();
+      if (!auth.user) openAuthModal();
+    });
+
+    $('#disconnectCloudBtn').addEventListener('click', async () => {
+      if (!backend) return;
+      if (auth.user) {
+        try { await backend.signOut(); } catch { /* ignore */ }
+      }
+      backend.saveBrowserConfig('', '');
+      auth.cloudEnabled = false;
+      auth.user = null;
+      auth.profile = null;
+      auth.role = 'local';
+      auth.crCourseIds = [];
+      state = loadState();
+      syncShellLabels();
+      renderCurrentView();
+      toast('Switched back to Local Mode.', 'info');
+    });
+
+    $('#pushLocalToCloudBtn').addEventListener('click', async () => {
+      if (!isCloud() || !isFaculty()) return;
+      if (!confirm('Upload your current browser courses, students, and sessions to Supabase? Existing rows with matching IDs will be updated.')) return;
+      try {
+        await backend.pushLocalStateToCloud(loadState(), auth.user?.id);
+        await syncFromCloud(false);
+        toast('Uploaded local data to Supabase!', 'success');
+      } catch (err) {
+        toast(`Upload failed: ${err.message || err}`, 'error');
+      }
+    });
+
+    $('#refreshProfilesBtn').addEventListener('click', loadAdminProfiles);
+    $('#adminProfilesBody').addEventListener('change', async (e) => {
+      const sel = e.target.closest('[data-set-user-role]');
+      if (!sel || !isAdmin()) return;
+      const pid = sel.dataset.setUserRole;
+      const newRole = sel.value;
+      try {
+        await backend.updateUserRole(pid, newRole);
+        toast(`Updated user role to ${newRole}.`, 'success');
+        loadAdminProfiles();
+      } catch (err) {
+        toast(`Failed to update role: ${err.message || err}`, 'error');
+        loadAdminProfiles();
+      }
+    });
+
+    $('#exportJsonBtn').addEventListener('click', () => {
+      downloadFile(`rollcall_backup_${getTodayISO()}.json`, JSON.stringify(state, null, 2), 'application/json');
+      toast('Exported JSON backup.', 'success');
+    });
+    $('#importJsonInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result || ''));
+          if (!Array.isArray(parsed.courses) || !parsed.studentsByCourse || !Array.isArray(parsed.sessions)) {
+            throw new Error('Invalid format');
+          }
+          state = parsed;
+          manageCourseId = state.activeCourseId || state.courses[0]?.id || null;
+          saveState(state);
+          applyTheme(state.settings?.theme || 'light');
+          syncShellLabels();
+          if (state.activeCourseId) loadSessionIntoDraft(state.activeCourseId, getTodayISO(), getCourse(state.activeCourseId)?.defaultSlot);
+          renderCurrentView();
+          toast('Backup restored successfully.', 'success');
+        } catch {
+          toast('Invalid JSON backup file.', 'error');
+        }
+      };
+      reader.readAsText(file);
+    });
+    $('#resetDemoBtn').addEventListener('click', () => {
+      if (confirm('Replace current data with the sample college demo dataset?')) {
+        state = buildDemoState();
+        manageCourseId = state.activeCourseId;
+        saveState(state);
+        applyTheme(state.settings.theme);
+        syncShellLabels();
+        loadSessionIntoDraft(state.activeCourseId, getTodayISO(), getCourse(state.activeCourseId)?.defaultSlot);
+        renderCurrentView();
+        toast('Demo data restored.', 'success');
+      }
+    });
+    $('#clearAllDataBtn').addEventListener('click', () => {
+      if (confirm('Permanently delete ALL courses, students, and attendance records from this browser?')) {
+        state = buildEmptyState();
+        manageCourseId = null;
+        draft.courseId = null;
+        draft.records = {};
+        draft.notes = {};
+        saveState(state);
+        syncShellLabels();
+        renderCurrentView();
+        toast('All local data cleared.', 'info');
+      }
+    });
+
+    // Global keyboard shortcuts (Take Attendance & Focus Mode)
+    document.addEventListener('keydown', (e) => {
+      const tag = (e.target.tagName || '').toLowerCase();
+      const inInput = tag === 'input' || tag === 'textarea' || tag === 'select';
+
+      // Escape closes open modals
+      if (e.key === 'Escape') {
+        $$('.modal-overlay:not(.hidden)').forEach((m) => m.classList.add('hidden'));
+        return;
+      }
+
+      // Ctrl/Cmd + S saves session when on Take Attendance
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && currentView === 'take') {
+        e.preventDefault();
+        saveCurrentSession();
+        return;
+      }
+
+      if (inInput || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const focusOpen = !$('#focusModal').classList.contains('hidden');
+      const k = e.key.toLowerCase();
+
+      if (focusOpen) {
+        if (k === 'p') markInFocusMode('P');
+        else if (k === 'a') markInFocusMode('A');
+        else if (k === 'l') markInFocusMode('L');
+        else if (k === 'e') markInFocusMode('E');
+        else if (e.key === 'ArrowLeft') { focusIndex = Math.max(0, focusIndex - 1); renderFocusCard(); }
+        else if (e.key === 'ArrowRight') {
+          const list = getFilteredDraftStudents();
+          focusIndex = Math.min(list.length - 1, focusIndex + 1);
+          renderFocusCard();
+        }
+        return;
+      }
+
+      if (currentView !== 'take') return;
+      const list = getFilteredDraftStudents();
+      if (!list.length) return;
+
+      if (e.key === 'ArrowDown' || k === 'j') {
+        e.preventDefault();
+        draft.activeRowIdx = Math.min(list.length - 1, draft.activeRowIdx + 1);
+        renderTakeRows();
+        const activeRow = $('#takeAttendanceBody tr.active-row');
+        activeRow?.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'ArrowUp' || k === 'k') {
+        e.preventDefault();
+        draft.activeRowIdx = Math.max(0, draft.activeRowIdx - 1);
+        renderTakeRows();
+        const activeRow = $('#takeAttendanceBody tr.active-row');
+        activeRow?.scrollIntoView({ block: 'nearest' });
+      } else if (['p', 'a', 'l', 'e'].includes(k)) {
+        const sid = list[draft.activeRowIdx]?.student.id;
+        if (sid) setStudentMark(sid, k.toUpperCase(), true);
+      }
+    });
+  }
+
+  // ================= Initialize =================
+  async function bindCloudSession() {
+    if (!backend || !backend.isConfigured()) {
+      auth.cloudEnabled = false;
+      auth.role = 'local';
+      return;
+    }
+    auth.cloudEnabled = true;
+    try {
+      const session = await backend.getSession();
+      auth.user = session?.user || null;
+      if (auth.user) {
+        await syncFromCloud(false);
+      } else {
+        auth.role = 'anon';
+        auth.crCourseIds = [];
+      }
+    } catch (err) {
+      console.warn('RollCall cloud init:', err);
+      auth.role = 'anon';
+    }
+    backend.onAuthStateChange((_event, session) => {
+      auth.user = session?.user || null;
+      if (!auth.user && isCloud()) {
+        auth.role = 'anon';
+        auth.crCourseIds = [];
+        syncShellLabels();
+        renderCurrentView();
+      }
+    });
+  }
+
+  async function init() {
+    applyTheme(state.settings?.theme || 'light');
+    if (backend && backend.init()) {
+      auth.cloudEnabled = true;
+    }
+    bindEvents();
+    await bindCloudSession();
+    syncShellLabels();
+    if (draft.courseId) {
+      loadSessionIntoDraft(draft.courseId, getTodayISO(), getCourse(draft.courseId)?.defaultSlot);
+    }
+    renderDashboard();
+  }
+
+  init();
+})();
