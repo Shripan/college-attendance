@@ -8,6 +8,7 @@
   const VIEW_META = {
     dashboard: { title: 'Dashboard', subtitle: 'Overview of classroom attendance, trends, and shortage alerts' },
     take: { title: 'Take Attendance', subtitle: 'Mark student presence for a lecture, lab, or tutorial session' },
+    verify: { title: 'Verify Check-In', subtitle: 'Live GPS geofence and watermarked camera selfie verification' },
     register: { title: 'Register & History', subtitle: 'Complete attendance matrix grid and past session log' },
     courses: { title: 'Courses & Students', subtitle: 'Manage subjects, departments, and student rosters' },
     faculty: { title: 'Faculty & Subjects', subtitle: 'Faculty directory grouped with their assigned subjects and CRs' },
@@ -30,6 +31,23 @@
   let state = loadState();
   if (!state.courseEditorsByCourse) state.courseEditorsByCourse = {};
   if (!Array.isArray(state.departments)) state.departments = [...DEFAULT_DEPARTMENTS];
+  if (!Array.isArray(state.checkinSessions)) state.checkinSessions = [];
+  if (!Array.isArray(state.checkinSubmissions)) state.checkinSubmissions = [];
+
+  // Runtime state for GPS + Live Camera Check-In Verification
+  let verifyTab = 'desk';
+  let activeCheckinSession = null;
+  let verifySubmissions = [];
+  let checkinTimerHandle = null;
+  let cameraStream = null;
+  let stuCapture = {
+    lat: null,
+    lng: null,
+    accuracyM: null,
+    distanceM: null,
+    withinGeofence: false,
+    photoDataUrl: '',
+  };
   let currentView = 'dashboard';
   let trendScope = 'all';
   let registerSubView = 'matrix';
@@ -357,7 +375,7 @@
           .join('')
       : '<option value="">No courses yet</option>';
 
-    ['#globalCourseSelect', '#registerCourseSelect', '#reportCourseSelect'].forEach((sel) => {
+    ['#globalCourseSelect', '#registerCourseSelect', '#reportCourseSelect', '#verifyCourseSelect', '#stuCheckinCourse'].forEach((sel) => {
       const el = $(sel);
       if (!el) return;
       el.innerHTML = courseOptions;
@@ -391,6 +409,7 @@
 
   function navigateTo(view) {
     if (!VIEW_META[view]) return;
+    if (currentView === 'verify' && view !== 'verify') stopLiveCamera();
     currentView = view;
     $$('.nav-item').forEach((btn) => btn.classList.toggle('active', btn.dataset.view === view));
     $$('.view').forEach((sec) => sec.classList.toggle('active', sec.id === `view-${view}`));
@@ -404,6 +423,7 @@
   function renderCurrentView() {
     if (currentView === 'dashboard') renderDashboard();
     else if (currentView === 'take') renderTakeAttendance();
+    else if (currentView === 'verify') renderVerifyView();
     else if (currentView === 'register') renderRegister();
     else if (currentView === 'courses') renderCoursesView();
     else if (currentView === 'faculty') renderFacultyView();
@@ -1585,6 +1605,19 @@
       el.disabled = !fac;
     });
 
+    // Campus GPS Geofence settings
+    const latEl = $('#settingCampusLat');
+    if (latEl) {
+      const hasGps = state.settings.campusLat !== null && state.settings.campusLat !== undefined && state.settings.campusLng !== null && state.settings.campusLng !== undefined;
+      latEl.value = hasGps ? state.settings.campusLat : '';
+      $('#settingCampusLng').value = hasGps ? state.settings.campusLng : '';
+      $('#settingCampusRadius').value = state.settings.campusRadiusM || 200;
+      const gBadge = $('#campusGpsBadge');
+      gBadge.className = `badge ${hasGps ? 'badge-success' : 'badge-neutral'}`;
+      gBadge.textContent = hasGps ? `Set (${state.settings.campusRadiusM || 200} m)` : 'Not Configured';
+      $$('#campusGpsForm input, #campusGpsForm button').forEach((el) => { el.disabled = !fac; });
+    }
+
     // Departments manager chips
     const deptWrap = $('#deptChipsContainer');
     if (deptWrap) {
@@ -2357,6 +2390,373 @@
     $('#exportSummaryCsvBtn').addEventListener('click', exportReportSummaryCsv);
     $('#printReportBtn').addEventListener('click', () => window.print());
 
+    // Settings — Campus GPS Geofence
+    $('#useCurrentGpsBtn').addEventListener('click', async () => {
+      const btn = $('#useCurrentGpsBtn');
+      btn.disabled = true;
+      btn.textContent = 'Reading GPS...';
+      try {
+        const coords = await getCurrentPositionFresh();
+        $('#settingCampusLat').value = coords.latitude.toFixed(6);
+        $('#settingCampusLng').value = coords.longitude.toFixed(6);
+        toast(`Captured campus GPS (±${Math.round(coords.accuracy)} m accuracy). Click Save Campus GPS.`, 'success');
+      } catch (err) {
+        toast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Use My Current Location';
+      }
+    });
+    $('#campusGpsForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!isFaculty()) { toast('Faculty only.', 'error'); return; }
+      const latRaw = $('#settingCampusLat').value.trim();
+      const lngRaw = $('#settingCampusLng').value.trim();
+      const radius = Math.max(20, Math.min(5000, Number($('#settingCampusRadius').value) || 200));
+      const updated = {
+        ...state.settings,
+        campusLat: latRaw !== '' ? Number(latRaw) : null,
+        campusLng: lngRaw !== '' ? Number(lngRaw) : null,
+        campusRadiusM: radius,
+      };
+      if (isCloud()) {
+        try {
+          await backend.saveSettings(updated);
+        } catch (err) {
+          toast(`Failed to save campus GPS: ${err.message || err}`, 'error');
+          return;
+        }
+      }
+      state.settings = updated;
+      saveState(state);
+      renderSettings();
+      updateVerifyGeofencePill();
+      toast('Campus GPS geofence saved!', 'success');
+    });
+
+    // Verify Check-In (GPS + Live Camera) controls
+    $$('#verifyTabToggle .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        stopLiveCamera();
+        verifyTab = btn.dataset.verifyTab;
+        renderVerifyView();
+      });
+    });
+    $('#verifyCourseSelect').addEventListener('change', loadVerifyDeskData);
+    $('#stuCheckinCourse').addEventListener('change', populateStudentCheckinRoster);
+
+    $('#startCheckinBtn').addEventListener('click', async () => {
+      const courseId = $('#verifyCourseSelect').value;
+      const course = getCourse(courseId);
+      if (!course) { toast('Select a course first.', 'error'); return; }
+      if (!canEditAttendance(courseId)) { toast('Only Faculty or an assigned CR can start check-in.', 'error'); return; }
+      const date = $('#verifyDateInput').value || getTodayISO();
+      const mins = Number($('#verifyDurationSelect').value) || 10;
+      const code = String(Math.floor(100000 + Math.random() * 900000));
+      const newSes = {
+        id: createId('chk'),
+        courseId,
+        date,
+        slot: course.defaultSlot || 'Lecture 1 (09:00)',
+        code,
+        expiresAt: new Date(Date.now() + mins * 60000).toISOString(),
+        isActive: true,
+        requireGps: $('#verifyRequireGps').checked,
+        requireCamera: $('#verifyRequireCam').checked,
+        campusLat: hasCampusGps() ? Number(state.settings.campusLat) : null,
+        campusLng: hasCampusGps() ? Number(state.settings.campusLng) : null,
+        campusRadiusM: Number(state.settings.campusRadiusM) || 200,
+        createdAt: new Date().toISOString(),
+      };
+      if (isCloud()) {
+        try {
+          activeCheckinSession = await backend.createCheckinSession(newSes, auth.user?.id);
+        } catch (err) {
+          toast(`Could not start check-in: ${err.message || err}`, 'error');
+          return;
+        }
+      } else {
+        if (!Array.isArray(state.checkinSessions)) state.checkinSessions = [];
+        state.checkinSessions.unshift(newSes);
+        activeCheckinSession = newSes;
+        saveState(state);
+      }
+      verifySubmissions = [];
+      renderVerifyDesk();
+      toast(`Live check-in started! Code: ${code}`, 'success');
+    });
+
+    $('#copyCheckinLinkBtn').addEventListener('click', async () => {
+      if (!activeCheckinSession) return;
+      const url = `${window.location.origin}${window.location.pathname}?checkin=${encodeURIComponent(activeCheckinSession.code)}&course=${encodeURIComponent(activeCheckinSession.courseId)}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        toast('Copied student check-in link!', 'success');
+      } catch {
+        prompt('Copy this student check-in link:', url);
+      }
+    });
+    $('#refreshSubmissionsBtn').addEventListener('click', loadVerifyDeskData);
+    $('#closeCheckinBtn').addEventListener('click', async () => {
+      if (!activeCheckinSession) return;
+      if (isCloud()) {
+        try {
+          await backend.closeCheckinSession(activeCheckinSession.id);
+        } catch (err) {
+          toast(`Could not close session: ${err.message || err}`, 'error');
+          return;
+        }
+      } else {
+        const localSes = (state.checkinSessions || []).find((s) => s.id === activeCheckinSession.id);
+        if (localSes) localSes.isActive = false;
+        saveState(state);
+      }
+      activeCheckinSession.isActive = false;
+      renderVerifyDesk();
+      toast('Check-in session closed.', 'info');
+    });
+
+    $('#approveAllVerifiedBtn').addEventListener('click', async () => {
+      const toApprove = verifySubmissions.filter((s) => s.status === 'pending' && s.withinGeofence);
+      if (!toApprove.length) {
+        toast('No pending students inside the campus geofence.', 'info');
+        return;
+      }
+      for (const s of toApprove) {
+        await handleReviewSubmission(s.id, 'approved');
+      }
+      toast(`Approved ${toApprove.length} GPS-verified student(s)!`, 'success');
+    });
+
+    $('#verifyQueueGrid').addEventListener('click', (e) => {
+      const viewBtn = e.target.closest('[data-view-proof]');
+      if (viewBtn) return openProofModal(viewBtn.dataset.viewProof);
+      const revBtn = e.target.closest('[data-review-sub]');
+      if (revBtn) handleReviewSubmission(revBtn.dataset.reviewSub, revBtn.dataset.reviewStatus);
+    });
+    $('#proofModalActions').addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-modal-review]');
+      if (!btn) return;
+      await handleReviewSubmission(btn.dataset.modalReview, btn.dataset.status);
+      $('#proofModal').classList.add('hidden');
+    });
+
+    // Student Self Check-In: GPS Capture
+    $('#captureGpsBtn').addEventListener('click', async () => {
+      const stEl = $('#stuGpsStatus');
+      stEl.className = 'verify-status-line';
+      stEl.textContent = 'Requesting high-accuracy live GPS...';
+      try {
+        const coords = await getCurrentPositionFresh();
+        stuCapture.lat = coords.latitude;
+        stuCapture.lng = coords.longitude;
+        stuCapture.accuracyM = coords.accuracy;
+        if (hasCampusGps()) {
+          const dist = haversineMeters(coords.latitude, coords.longitude, Number(state.settings.campusLat), Number(state.settings.campusLng));
+          stuCapture.distanceM = dist;
+          const radius = Number(state.settings.campusRadiusM) || 200;
+          stuCapture.withinGeofence = dist <= radius;
+          if (stuCapture.withinGeofence) {
+            stEl.className = 'verify-status-line ok';
+            stEl.textContent = `Inside Campus · ${formatDist(dist)} from center (accuracy ±${Math.round(coords.accuracy)} m)`;
+          } else {
+            stEl.className = 'verify-status-line bad';
+            stEl.textContent = `Outside Campus · ${formatDist(dist)} away (allowed: ${radius} m, accuracy ±${Math.round(coords.accuracy)} m)`;
+          }
+          if (coords.accuracy > 120) {
+            stEl.className = 'verify-status-line warn';
+            stEl.textContent += ' — Coarse GPS signal detected; step closer to a window.';
+          }
+        } else {
+          stuCapture.distanceM = null;
+          stuCapture.withinGeofence = false;
+          stEl.className = 'verify-status-line warn';
+          stEl.textContent = `GPS captured (${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}, ±${Math.round(coords.accuracy)} m). Campus coordinates not set yet.`;
+        }
+      } catch (err) {
+        stEl.className = 'verify-status-line bad';
+        stEl.textContent = err.message;
+      }
+    });
+
+    // Student Self Check-In: Live Camera Capture (No gallery uploads!)
+    $('#openCameraBtn').addEventListener('click', async () => {
+      const camStatus = $('#stuCamStatus');
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        camStatus.className = 'verify-status-line bad';
+        camStatus.textContent = 'Live camera API is unavailable in this browser (requires HTTPS).';
+        return;
+      }
+      try {
+        stopLiveCamera();
+        cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+        const video = $('#liveCameraVideo');
+        video.srcObject = cameraStream;
+        $('#cameraStage').classList.remove('hidden');
+        $('#photoPreviewStage').classList.add('hidden');
+        $('#openCameraBtn').classList.add('hidden');
+        $('#snapPhotoBtn').classList.remove('hidden');
+        $('#retakePhotoBtn').classList.add('hidden');
+        camStatus.className = 'verify-status-line';
+        camStatus.textContent = 'Live camera active — center your face and click Capture Photo.';
+      } catch (err) {
+        camStatus.className = 'verify-status-line bad';
+        camStatus.textContent = `Camera permission blocked or unavailable: ${err.message || err}`;
+      }
+    });
+
+    $('#snapPhotoBtn').addEventListener('click', () => {
+      const video = $('#liveCameraVideo');
+      if (!video || !video.videoWidth) return;
+      const canvas = $('#captureCanvas');
+      const targetW = 480;
+      const targetH = Math.round((video.videoHeight / video.videoWidth) * targetW);
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+
+      // Mirror snapshot to match front-camera preview
+      ctx.save();
+      ctx.translate(targetW, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, 0, 0, targetW, targetH);
+      ctx.restore();
+
+      // Burn anti-spoof live watermark strip across bottom of image
+      const course = getCourse($('#stuCheckinCourse').value);
+      const stu = getRoster($('#stuCheckinCourse').value).find((s) => s.id === $('#stuCheckinStudent').value);
+      const code = $('#stuCheckinCode').value.trim() || '------';
+      const ts = new Date().toLocaleString();
+      const distTxt = stuCapture.distanceM !== null ? `${formatDist(stuCapture.distanceM)}` : 'GPS N/A';
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+      ctx.fillRect(0, targetH - 44, targetW, 44);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 12px Inter, Arial, sans-serif';
+      ctx.fillText(`${stu ? stu.roll + ' · ' + stu.name : 'Student'} | ${course ? course.code : ''} | PIN ${code}`, 10, targetH - 25);
+      ctx.fillStyle = stuCapture.withinGeofence ? '#6ee7b7' : '#fcd34d';
+      ctx.font = '11px Inter, Arial, sans-serif';
+      ctx.fillText(`${ts} | Dist: ${distTxt}${stuCapture.accuracyM !== null ? ' (±' + Math.round(stuCapture.accuracyM) + 'm)' : ''}`, 10, targetH - 9);
+
+      stuCapture.photoDataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      stopLiveCamera();
+      $('#capturedPhotoPreview').src = stuCapture.photoDataUrl;
+      $('#photoPreviewStage').classList.remove('hidden');
+      $('#retakePhotoBtn').classList.remove('hidden');
+      $('#openCameraBtn').classList.add('hidden');
+      const camStatus = $('#stuCamStatus');
+      camStatus.className = 'verify-status-line ok';
+      camStatus.textContent = 'Watermarked live selfie captured!';
+    });
+
+    $('#retakePhotoBtn').addEventListener('click', () => {
+      stuCapture.photoDataUrl = '';
+      $('#photoPreviewStage').classList.add('hidden');
+      $('#retakePhotoBtn').classList.add('hidden');
+      $('#openCameraBtn').click();
+    });
+
+    // Student Self Check-In: Submit
+    $('#submitCheckinBtn').addEventListener('click', async () => {
+      const courseId = $('#stuCheckinCourse').value;
+      const studentId = $('#stuCheckinStudent').value;
+      const code = $('#stuCheckinCode').value.trim();
+      const resultEl = $('#stuCheckinResult');
+      resultEl.classList.add('hidden');
+
+      if (!courseId || !studentId || code.length !== 6) {
+        toast('Select your course, your name, and enter the 6-digit code.', 'error');
+        return;
+      }
+      const stu = getRoster(courseId).find((s) => s.id === studentId);
+      if (!stu) { toast('Student not found in roster.', 'error'); return; }
+
+      let targetSes = null;
+      if (isCloud()) {
+        if (!auth.user) {
+          toast('Please sign in first to submit attendance verification.', 'error');
+          openAuthModal();
+          return;
+        }
+        try {
+          targetSes = await backend.findActiveCheckinByCode(courseId, code);
+        } catch (err) {
+          toast(`Lookup failed: ${err.message || err}`, 'error');
+          return;
+        }
+      } else {
+        targetSes = (state.checkinSessions || []).find(
+          (s) => s.courseId === courseId && s.code === code && s.isActive && new Date(s.expiresAt).getTime() > Date.now()
+        );
+      }
+
+      if (!targetSes || new Date(targetSes.expiresAt).getTime() <= Date.now()) {
+        resultEl.className = 'auth-error';
+        resultEl.textContent = 'Invalid or expired check-in code for this course.';
+        resultEl.classList.remove('hidden');
+        return;
+      }
+      if (targetSes.requireGps && stuCapture.lat === null) {
+        toast('Please capture your Live GPS location first.', 'error');
+        return;
+      }
+      if (targetSes.requireCamera && !stuCapture.photoDataUrl) {
+        toast('Please capture a live camera selfie first.', 'error');
+        return;
+      }
+
+      // Recalculate distance against the session's snapshot coordinates if present
+      let dist = stuCapture.distanceM;
+      let inside = stuCapture.withinGeofence;
+      if (targetSes.campusLat !== null && targetSes.campusLng !== null && stuCapture.lat !== null) {
+        dist = haversineMeters(stuCapture.lat, stuCapture.lng, targetSes.campusLat, targetSes.campusLng);
+        inside = dist <= (targetSes.campusRadiusM || 200);
+      }
+
+      const submission = {
+        id: createId('sub'),
+        checkinSessionId: targetSes.id,
+        courseId,
+        studentId,
+        studentRoll: stu.roll,
+        studentName: stu.name,
+        lat: stuCapture.lat,
+        lng: stuCapture.lng,
+        accuracyM: stuCapture.accuracyM,
+        distanceM: dist,
+        withinGeofence: Boolean(inside),
+        photoDataUrl: stuCapture.photoDataUrl,
+        codeEntered: code,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+
+      try {
+        $('#submitCheckinBtn').disabled = true;
+        if (isCloud()) {
+          await backend.submitCheckin(submission, auth.user.id);
+        } else {
+          if (!Array.isArray(state.checkinSubmissions)) state.checkinSubmissions = [];
+          const dupIdx = state.checkinSubmissions.findIndex((x) => x.checkinSessionId === targetSes.id && x.studentId === studentId);
+          if (dupIdx !== -1) state.checkinSubmissions[dupIdx] = submission;
+          else state.checkinSubmissions.unshift(submission);
+          saveState(state);
+        }
+        resultEl.className = 'auth-success';
+        resultEl.textContent = inside
+          ? `Verification submitted! You are inside campus (${formatDist(dist)}). Waiting for Faculty/CR approval.`
+          : `Verification submitted! Flagged as ${dist !== null ? formatDist(dist) + ' away from campus' : 'outside/no GPS'} for Faculty/CR review.`;
+        resultEl.classList.remove('hidden');
+        toast('Check-in proof submitted for review!', 'success');
+      } catch (err) {
+        resultEl.className = 'auth-error';
+        resultEl.textContent = err.message || 'Could not submit verification.';
+        resultEl.classList.remove('hidden');
+      } finally {
+        $('#submitCheckinBtn').disabled = false;
+      }
+    });
+
     // Settings controls
     $('#settingsForm').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -2694,6 +3094,354 @@
     });
   }
 
+  // ================= Verify Check-In (GPS + Live Camera) =================
+  function haversineMeters(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function hasCampusGps() {
+    return (
+      state.settings.campusLat !== null &&
+      state.settings.campusLat !== undefined &&
+      state.settings.campusLat !== '' &&
+      state.settings.campusLng !== null &&
+      state.settings.campusLng !== undefined &&
+      state.settings.campusLng !== ''
+    );
+  }
+
+  function formatDist(m) {
+    if (m === null || m === undefined || Number.isNaN(Number(m))) return '—';
+    const num = Number(m);
+    return num >= 1000 ? `${(num / 1000).toFixed(2)} km` : `${Math.round(num)} m`;
+  }
+
+  function formatCodeDisplay(code) {
+    const s = String(code || '');
+    return s.length === 6 ? `${s.slice(0, 3)} ${s.slice(3)}` : s;
+  }
+
+  function stopLiveCamera() {
+    if (cameraStream) {
+      cameraStream.getTracks().forEach((t) => t.stop());
+      cameraStream = null;
+    }
+    const video = $('#liveCameraVideo');
+    if (video) video.srcObject = null;
+    $('#cameraStage')?.classList.add('hidden');
+    $('#snapPhotoBtn')?.classList.add('hidden');
+    if (!stuCapture.photoDataUrl) {
+      $('#openCameraBtn')?.classList.remove('hidden');
+    }
+  }
+
+  function stopCheckinTimer() {
+    if (checkinTimerHandle) {
+      clearInterval(checkinTimerHandle);
+      checkinTimerHandle = null;
+    }
+  }
+
+  function startCheckinTimer() {
+    stopCheckinTimer();
+    const tick = () => {
+      if (!activeCheckinSession) return stopCheckinTimer();
+      const ms = new Date(activeCheckinSession.expiresAt).getTime() - Date.now();
+      const el = $('#activeCheckinTimer');
+      if (!el) return;
+      if (ms <= 0 || !activeCheckinSession.isActive) {
+        el.textContent = activeCheckinSession.isActive ? 'Code expired' : 'Session closed';
+        el.className = 'checkin-timer expired';
+        stopCheckinTimer();
+        return;
+      }
+      const totalSec = Math.ceil(ms / 1000);
+      const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+      const ss = String(totalSec % 60).padStart(2, '0');
+      el.textContent = `${mm}:${ss} remaining`;
+      el.className = 'checkin-timer';
+    };
+    tick();
+    checkinTimerHandle = setInterval(tick, 1000);
+  }
+
+  function getCurrentPositionFresh() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error('GPS geolocation is not supported in this browser.'));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve(pos.coords),
+        (err) => {
+          if (err.code === 1) reject(new Error('Location permission denied. Allow GPS access in browser settings.'));
+          else if (err.code === 2) reject(new Error('GPS signal unavailable. Try stepping near a window.'));
+          else reject(new Error('GPS timed out. Please try again.'));
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      );
+    });
+  }
+
+  function updateVerifyGeofencePill() {
+    const pill = $('#verifyGeofencePill');
+    if (!pill) return;
+    if (hasCampusGps()) {
+      pill.className = 'verify-geofence-pill configured';
+      pill.textContent = `Campus GPS Active · ${state.settings.campusRadiusM || 200} m radius`;
+    } else {
+      pill.className = 'verify-geofence-pill';
+      pill.textContent = 'Campus GPS: Not set (configure in Settings)';
+    }
+  }
+
+  function populateStudentCheckinRoster() {
+    const cid = $('#stuCheckinCourse')?.value;
+    const sel = $('#stuCheckinStudent');
+    if (!sel) return;
+    const roster = cid ? getRoster(cid) : [];
+    sel.innerHTML = roster.length
+      ? roster
+          .sort((a, b) => a.roll.localeCompare(b.roll, undefined, { numeric: true }))
+          .map((st) => `<option value="${esc(st.id)}">${esc(st.roll)} — ${esc(st.name)}</option>`)
+          .join('')
+      : '<option value="">No students enrolled in this course</option>';
+    // Auto-match signed-in user email if found
+    if (auth.user?.email) {
+      const match = roster.find((st) => (st.email || '').toLowerCase() === auth.user.email.toLowerCase());
+      if (match) sel.value = match.id;
+    }
+  }
+
+  async function loadVerifyDeskData() {
+    const cid = $('#verifyCourseSelect')?.value || state.activeCourseId || state.courses[0]?.id;
+    if (!cid) {
+      activeCheckinSession = null;
+      verifySubmissions = [];
+      renderVerifyDesk();
+      return;
+    }
+    if (isCloud() && auth.user) {
+      try {
+        const list = await backend.fetchCheckinSessions(cid);
+        activeCheckinSession = list.find((s) => s.isActive && new Date(s.expiresAt).getTime() > Date.now()) || list[0] || null;
+        verifySubmissions = activeCheckinSession ? await backend.fetchCheckinSubmissions(activeCheckinSession.id) : [];
+      } catch (err) {
+        toast(`Could not load check-in data: ${err.message || err}`, 'error');
+      }
+    } else {
+      const list = (state.checkinSessions || []).filter((s) => s.courseId === cid).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      activeCheckinSession = list.find((s) => s.isActive && new Date(s.expiresAt).getTime() > Date.now()) || list[0] || null;
+      verifySubmissions = activeCheckinSession
+        ? (state.checkinSubmissions || []).filter((x) => x.checkinSessionId === activeCheckinSession.id)
+        : [];
+    }
+    renderVerifyDesk();
+  }
+
+  function renderVerifyDesk() {
+    const box = $('#activeCheckinBox');
+    const courseId = $('#verifyCourseSelect')?.value || activeCheckinSession?.courseId;
+    const canManage = canEditAttendance(courseId);
+
+    if (!activeCheckinSession) {
+      box.classList.add('hidden');
+      stopCheckinTimer();
+    } else {
+      box.classList.remove('hidden');
+      const course = getCourse(activeCheckinSession.courseId);
+      $('#activeCheckinCode').textContent = formatCodeDisplay(activeCheckinSession.code);
+      $('#activeCheckinMeta').innerHTML = `<strong>${esc(course?.code || '')}</strong> · ${esc(formatShortDate(activeCheckinSession.date))} (${esc(activeCheckinSession.slot)}) · ${activeCheckinSession.requireGps ? 'GPS ON' : 'GPS Optional'} · ${activeCheckinSession.requireCamera ? 'Camera ON' : 'Camera Optional'}`;
+      $('#closeCheckinBtn').disabled = !canManage || !activeCheckinSession.isActive;
+      startCheckinTimer();
+    }
+
+    const approved = verifySubmissions.filter((s) => s.status === 'approved').length;
+    const pending = verifySubmissions.filter((s) => s.status === 'pending').length;
+    $('#verifyQueueCount').textContent = `${verifySubmissions.length} submission${verifySubmissions.length === 1 ? '' : 's'} (${pending} pending · ${approved} approved)`;
+
+    const grid = $('#verifyQueueGrid');
+    if (!verifySubmissions.length) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><strong>No student submissions yet</strong>Start a live check-in session and share the 6-digit code or student link.</div>`;
+      return;
+    }
+
+    grid.innerHTML = verifySubmissions
+      .map((sub) => {
+        const gpsBadge =
+          sub.distanceM !== null && sub.distanceM !== undefined
+            ? sub.withinGeofence
+              ? `<span class="badge badge-success">Inside · ${esc(formatDist(sub.distanceM))}</span>`
+              : `<span class="badge badge-danger">Outside · ${esc(formatDist(sub.distanceM))}</span>`
+            : `<span class="badge badge-neutral">No GPS</span>`;
+        const statusBadge =
+          sub.status === 'approved'
+            ? `<span class="badge badge-success">Approved</span>`
+            : sub.status === 'rejected'
+              ? `<span class="badge badge-danger">Rejected</span>`
+              : `<span class="badge badge-warning">Pending</span>`;
+        const photoHtml = sub.photoDataUrl
+          ? `<img src="${sub.photoDataUrl}" alt="Live selfie of ${esc(sub.studentName)}" />`
+          : `<span class="sub-no-photo">No camera photo</span>`;
+        const accText = sub.accuracyM !== null && sub.accuracyM !== undefined ? `±${Math.round(sub.accuracyM)} m` : '';
+        const timeText = sub.createdAt ? new Date(sub.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        return `
+          <div class="sub-card ${esc(sub.status)}">
+            <button type="button" class="sub-photo-btn" data-view-proof="${esc(sub.id)}" title="Click to enlarge proof">${photoHtml}</button>
+            <div class="sub-body">
+              <div class="sub-head">
+                <div>
+                  <div class="sub-name">${esc(sub.studentName)}</div>
+                  <div class="sub-roll">${esc(sub.studentRoll)} · ${esc(timeText)}</div>
+                </div>
+                ${statusBadge}
+              </div>
+              <div class="sub-meta">
+                ${gpsBadge}
+                ${accText ? `<span>Acc: ${esc(accText)}</span>` : ''}
+                <span>PIN: ${esc(sub.codeEntered)}</span>
+              </div>
+              ${
+                canManage
+                  ? `<div class="sub-actions">
+                      <button type="button" class="btn btn-primary btn-sm" data-review-sub="${esc(sub.id)}" data-review-status="approved" ${sub.status === 'approved' ? 'disabled' : ''}>Approve</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-review-sub="${esc(sub.id)}" data-review-status="rejected" ${sub.status === 'rejected' ? 'disabled' : ''}>Reject</button>
+                    </div>`
+                  : ''
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  async function renderVerifyView() {
+    updateVerifyGeofencePill();
+    const canDesk = !isCloud() || isFaculty() || auth.crCourseIds.length > 0;
+    if (!canDesk && verifyTab === 'desk') verifyTab = 'student';
+
+    $$('#verifyTabToggle .seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.verifyTab === verifyTab);
+      if (b.dataset.verifyTab === 'desk') b.classList.toggle('hidden', !canDesk);
+    });
+    $('#verifyDeskPanel').classList.toggle('hidden', verifyTab !== 'desk');
+    $('#verifyStudentPanel').classList.toggle('hidden', verifyTab !== 'student');
+
+    if (!$('#verifyDateInput').value) $('#verifyDateInput').value = getTodayISO();
+    if (state.activeCourseId && getCourse(state.activeCourseId)) {
+      if (!$('#verifyCourseSelect').value) $('#verifyCourseSelect').value = state.activeCourseId;
+      if (!$('#stuCheckinCourse').value) $('#stuCheckinCourse').value = state.activeCourseId;
+    }
+
+    if (verifyTab === 'desk') {
+      await loadVerifyDeskData();
+    } else {
+      populateStudentCheckinRoster();
+    }
+  }
+
+  async function markStudentVerifiedPresent(sub) {
+    if (!activeCheckinSession) return;
+    const courseId = activeCheckinSession.courseId;
+    const date = activeCheckinSession.date;
+    const slot = activeCheckinSession.slot;
+    let ses = state.sessions.find((s) => s.courseId === courseId && s.date === date && s.slot === slot);
+    const remark = sub.distanceM !== null && sub.distanceM !== undefined
+      ? `Verified GPS (${formatDist(sub.distanceM)}) + Live Selfie`
+      : 'Verified via Live Check-In';
+
+    if (ses) {
+      ses.records = { ...(ses.records || {}), [sub.studentId]: 'P' };
+      ses.notes = { ...(ses.notes || {}), [sub.studentId]: remark };
+      ses.updatedAt = new Date().toISOString();
+    } else {
+      ses = {
+        id: createId('ses'),
+        courseId,
+        date,
+        slot,
+        topic: 'GPS + Live Camera Verified Session',
+        records: { [sub.studentId]: 'P' },
+        notes: { [sub.studentId]: remark },
+        updatedAt: new Date().toISOString(),
+      };
+      state.sessions.push(ses);
+    }
+
+    if (isCloud()) {
+      await backend.upsertSession(ses, auth.user?.id);
+    }
+    saveState(state);
+  }
+
+  async function handleReviewSubmission(subId, newStatus) {
+    const sub = verifySubmissions.find((x) => x.id === subId);
+    if (!sub) return;
+    if (!canEditAttendance(sub.courseId)) {
+      toast('Only Faculty or assigned CR can review check-ins.', 'error');
+      return;
+    }
+    if (isCloud()) {
+      try {
+        await backend.reviewCheckinSubmission(subId, newStatus, auth.user?.id);
+      } catch (err) {
+        toast(`Review failed: ${err.message || err}`, 'error');
+        return;
+      }
+    }
+    sub.status = newStatus;
+    if (!isCloud()) {
+      const idx = (state.checkinSubmissions || []).findIndex((x) => x.id === subId);
+      if (idx !== -1) state.checkinSubmissions[idx].status = newStatus;
+      saveState(state);
+    }
+    if (newStatus === 'approved') {
+      try {
+        await markStudentVerifiedPresent(sub);
+      } catch (err) {
+        toast(`Approved proof, but attendance sync failed: ${err.message || err}`, 'error');
+      }
+    }
+    renderVerifyDesk();
+    toast(`${sub.studentName} ${newStatus === 'approved' ? 'approved & marked Present' : 'rejected'}.`, newStatus === 'approved' ? 'success' : 'info');
+  }
+
+  function openProofModal(subId) {
+    const sub = verifySubmissions.find((x) => x.id === subId);
+    if (!sub) return;
+    $('#proofModalTitle').textContent = `${sub.studentName} (${sub.studentRoll})`;
+    $('#proofModalSubtitle').textContent = `Submitted ${sub.createdAt ? new Date(sub.createdAt).toLocaleString() : ''} · Status: ${sub.status.toUpperCase()}`;
+    $('#proofPhotoWrap').innerHTML = sub.photoDataUrl
+      ? `<img src="${sub.photoDataUrl}" alt="Verification proof" />`
+      : `<div class="empty-state" style="color:#cbd5e1;">No camera photo attached.</div>`;
+    const mapLink =
+      sub.lat !== null && sub.lng !== null
+        ? `<a href="https://www.google.com/maps?q=${encodeURIComponent(sub.lat + ',' + sub.lng)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-text);font-weight:600;">Open on Google Maps ↗</a>`
+        : '—';
+    $('#proofMetaDetails').innerHTML = `
+      <div><strong>Distance from Campus:</strong> ${sub.distanceM !== null ? esc(formatDist(sub.distanceM)) : '—'}</div>
+      <div><strong>Geofence Status:</strong> ${sub.distanceM !== null ? (sub.withinGeofence ? '<span style="color:var(--present);font-weight:700;">Inside Campus</span>' : '<span style="color:var(--absent);font-weight:700;">Outside Campus</span>') : 'Not recorded'}</div>
+      <div><strong>GPS Accuracy:</strong> ${sub.accuracyM !== null ? '±' + Math.round(sub.accuracyM) + ' m' : '—'}</div>
+      <div><strong>PIN Entered:</strong> ${esc(sub.codeEntered)}</div>
+      <div style="grid-column:1/-1;"><strong>Coordinates:</strong> ${sub.lat !== null ? `${sub.lat.toFixed(6)}, ${sub.lng.toFixed(6)} · ${mapLink}` : '—'}</div>
+    `;
+    const canManage = canEditAttendance(sub.courseId);
+    $('#proofModalActions').innerHTML = canManage
+      ? `<button type="button" class="btn btn-secondary" data-close="proofModal">Close</button>
+         <button type="button" class="btn btn-danger btn-sm" data-modal-review="${esc(sub.id)}" data-status="rejected">Reject</button>
+         <button type="button" class="btn btn-primary btn-sm" data-modal-review="${esc(sub.id)}" data-status="approved">Approve &amp; Mark Present</button>`
+      : `<button type="button" class="btn btn-secondary" data-close="proofModal">Close</button>`;
+    $('#proofModal').classList.remove('hidden');
+  }
+
   // ================= Initialize =================
   async function bindCloudSession() {
     if (!backend || !backend.isConfigured()) {
@@ -2737,7 +3485,22 @@
     if (draft.courseId) {
       loadSessionIntoDraft(draft.courseId, getTodayISO(), getCourse(draft.courseId)?.defaultSlot);
     }
-    renderDashboard();
+
+    // Support direct student check-in link (?checkin=CODE&course=ID)
+    const params = new URLSearchParams(window.location.search);
+    const linkCode = params.get('checkin');
+    const linkCourse = params.get('course');
+    if (linkCode) {
+      verifyTab = 'student';
+      navigateTo('verify');
+      if (linkCourse && getCourse(linkCourse)) {
+        $('#stuCheckinCourse').value = linkCourse;
+        populateStudentCheckinRoster();
+      }
+      $('#stuCheckinCode').value = linkCode.slice(0, 6);
+    } else {
+      renderDashboard();
+    }
   }
 
   init();

@@ -44,6 +44,9 @@ function buildDemoState() {
     defaultThreshold: 75,
     lateWeight: 1,
     excusedPolicy: 'exclude',
+    campusLat: null,
+    campusLng: null,
+    campusRadiusM: 200,
     theme: 'light',
   };
 

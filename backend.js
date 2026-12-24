@@ -189,6 +189,9 @@
           defaultThreshold: Number(sRow.default_threshold),
           lateWeight: Number(sRow.late_weight),
           excusedPolicy: sRow.excused_policy,
+          campusLat: sRow.campus_lat !== null && sRow.campus_lat !== undefined ? Number(sRow.campus_lat) : null,
+          campusLng: sRow.campus_lng !== null && sRow.campus_lng !== undefined ? Number(sRow.campus_lng) : null,
+          campusRadiusM: Number(sRow.campus_radius_m) || 200,
         }
       : null;
 
@@ -266,6 +269,9 @@
       default_threshold: Number(settings.defaultThreshold) || 75,
       late_weight: Number(settings.lateWeight),
       excused_policy: settings.excusedPolicy || 'exclude',
+      campus_lat: settings.campusLat !== null && settings.campusLat !== undefined && settings.campusLat !== '' ? Number(settings.campusLat) : null,
+      campus_lng: settings.campusLng !== null && settings.campusLng !== undefined && settings.campusLng !== '' ? Number(settings.campusLng) : null,
+      campus_radius_m: Number(settings.campusRadiusM) || 200,
       updated_at: new Date().toISOString(),
     });
     if (error) throw error;
@@ -508,6 +514,159 @@
     }
   }
 
+  // ---------------- GPS + Live Camera Check-In Verification ----------------
+  function mapCheckinSession(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      courseId: row.course_id,
+      date: row.date,
+      slot: row.slot,
+      code: row.code,
+      expiresAt: row.expires_at,
+      isActive: Boolean(row.is_active),
+      requireGps: Boolean(row.require_gps),
+      requireCamera: Boolean(row.require_camera),
+      campusLat: row.campus_lat !== null && row.campus_lat !== undefined ? Number(row.campus_lat) : null,
+      campusLng: row.campus_lng !== null && row.campus_lng !== undefined ? Number(row.campus_lng) : null,
+      campusRadiusM: Number(row.campus_radius_m) || 200,
+      createdAt: row.created_at,
+    };
+  }
+
+  function mapCheckinSubmission(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      checkinSessionId: row.checkin_session_id,
+      courseId: row.course_id,
+      studentId: row.student_id,
+      submittedBy: row.submitted_by,
+      studentRoll: row.student_roll,
+      studentName: row.student_name,
+      lat: row.lat !== null && row.lat !== undefined ? Number(row.lat) : null,
+      lng: row.lng !== null && row.lng !== undefined ? Number(row.lng) : null,
+      accuracyM: row.accuracy_m !== null && row.accuracy_m !== undefined ? Number(row.accuracy_m) : null,
+      distanceM: row.distance_m !== null && row.distance_m !== undefined ? Number(row.distance_m) : null,
+      withinGeofence: Boolean(row.within_geofence),
+      photoDataUrl: row.photo_data_url || '',
+      codeEntered: row.code_entered,
+      status: row.status || 'pending',
+      reviewedBy: row.reviewed_by,
+      reviewedAt: row.reviewed_at,
+      createdAt: row.created_at,
+    };
+  }
+
+  async function createCheckinSession(ses, userId) {
+    const sb = requireClient();
+    const { data, error } = await sb
+      .from('checkin_sessions')
+      .insert({
+        id: ses.id,
+        course_id: ses.courseId,
+        date: ses.date,
+        slot: ses.slot,
+        code: ses.code,
+        expires_at: ses.expiresAt,
+        is_active: true,
+        require_gps: Boolean(ses.requireGps),
+        require_camera: Boolean(ses.requireCamera),
+        campus_lat: ses.campusLat !== null && ses.campusLat !== undefined ? Number(ses.campusLat) : null,
+        campus_lng: ses.campusLng !== null && ses.campusLng !== undefined ? Number(ses.campusLng) : null,
+        campus_radius_m: Number(ses.campusRadiusM) || 200,
+        created_by: userId || null,
+      })
+      .select('*')
+      .single();
+    if (error) throw error;
+    return mapCheckinSession(data);
+  }
+
+  async function closeCheckinSession(sessionId) {
+    const sb = requireClient();
+    const { error } = await sb
+      .from('checkin_sessions')
+      .update({ is_active: false })
+      .eq('id', sessionId);
+    if (error) throw error;
+  }
+
+  async function fetchCheckinSessions(courseId) {
+    const sb = requireClient();
+    let q = sb.from('checkin_sessions').select('*').order('created_at', { ascending: false }).limit(20);
+    if (courseId) q = q.eq('course_id', courseId);
+    const { data, error } = await q;
+    if (error) throw error;
+    return (data || []).map(mapCheckinSession);
+  }
+
+  async function findActiveCheckinByCode(courseId, code) {
+    const sb = requireClient();
+    const { data, error } = await sb
+      .from('checkin_sessions')
+      .select('*')
+      .eq('course_id', courseId)
+      .eq('code', String(code).trim())
+      .eq('is_active', true)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw error;
+    return mapCheckinSession(data);
+  }
+
+  async function submitCheckin(sub, userId) {
+    const sb = requireClient();
+    const { data, error } = await sb
+      .from('checkin_submissions')
+      .insert({
+        id: sub.id,
+        checkin_session_id: sub.checkinSessionId,
+        course_id: sub.courseId,
+        student_id: sub.studentId,
+        submitted_by: userId || null,
+        student_roll: sub.studentRoll,
+        student_name: sub.studentName,
+        lat: sub.lat,
+        lng: sub.lng,
+        accuracy_m: sub.accuracyM,
+        distance_m: sub.distanceM,
+        within_geofence: Boolean(sub.withinGeofence),
+        photo_data_url: sub.photoDataUrl || null,
+        code_entered: String(sub.codeEntered).trim(),
+        status: 'pending',
+      })
+      .select('*')
+      .single();
+    if (error) throw error;
+    return mapCheckinSubmission(data);
+  }
+
+  async function fetchCheckinSubmissions(checkinSessionId) {
+    const sb = requireClient();
+    const { data, error } = await sb
+      .from('checkin_submissions')
+      .select('*')
+      .eq('checkin_session_id', checkinSessionId)
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return (data || []).map(mapCheckinSubmission);
+  }
+
+  async function reviewCheckinSubmission(submissionId, status, reviewerId) {
+    const sb = requireClient();
+    const { error } = await sb
+      .from('checkin_submissions')
+      .update({
+        status,
+        reviewed_by: reviewerId || null,
+        reviewed_at: new Date().toISOString(),
+      })
+      .eq('id', submissionId);
+    if (error) throw error;
+  }
+
   window.RollCallBackend = {
     init,
     isConfigured,
@@ -535,5 +694,12 @@
     listProfiles,
     updateUserRole,
     pushLocalStateToCloud,
+    createCheckinSession,
+    closeCheckinSession,
+    fetchCheckinSessions,
+    findActiveCheckinByCode,
+    submitCheckin,
+    fetchCheckinSubmissions,
+    reviewCheckinSubmission,
   };
 })();

@@ -1958,3 +1958,298 @@ kbd {
   .rep-stat { border: 1px solid #cbd5e1 !important; background: #f8fafc !important; }
   .badge { border: 1px solid #94a3b8 !important; color: #000 !important; background: none !important; }
 }
+
+/* ================= Verify Check-In (GPS + Live Camera) ================= */
+.verify-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.verify-geofence-pill {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+.verify-geofence-pill.configured {
+  background: var(--present-bg);
+  border-color: var(--present-border);
+  color: var(--present);
+}
+
+.verify-launch-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.9fr) minmax(0, 0.8fr) auto auto;
+  gap: 14px;
+  align-items: end;
+}
+.verify-checks {
+  justify-content: center;
+  gap: 7px;
+  padding-bottom: 4px;
+}
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.check-row input { accent-color: var(--accent); width: 15px; height: 15px; }
+
+.active-checkin-box {
+  margin-top: 18px;
+  padding: 20px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, var(--accent-soft), var(--bg-canvas));
+  border: 1px solid var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+.checkin-code-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.checkin-code-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--accent-text);
+}
+.checkin-code-digits {
+  font-size: 38px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  line-height: 1.1;
+}
+.checkin-timer {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--present);
+  font-variant-numeric: tabular-nums;
+}
+.checkin-timer.expired { color: var(--absent); }
+.checkin-live-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.checkin-live-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.verify-queue-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+}
+.sub-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-canvas);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.sub-card.approved { border-color: var(--present-border); }
+.sub-card.rejected { border-color: var(--absent-border); opacity: 0.78; }
+.sub-photo-btn {
+  border: none;
+  padding: 0;
+  background: #0b1120;
+  cursor: pointer;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+.sub-photo-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.sub-no-photo {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.sub-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: 1;
+}
+.sub-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sub-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.sub-roll {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.sub-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.sub-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.sub-actions .btn { flex: 1; }
+
+/* Student Check-In Tab */
+.student-checkin-wrap {
+  max-width: 680px;
+  margin: 0 auto;
+}
+.code-input {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.verify-step-box {
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 14px;
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.verify-step-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.verify-step-head strong {
+  font-size: 13.5px;
+  color: var(--text-primary);
+  display: block;
+}
+.verify-status-line {
+  font-size: 12.5px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+.verify-status-line.ok {
+  background: var(--present-bg);
+  border-color: var(--present-border);
+  color: var(--present);
+  font-weight: 600;
+}
+.verify-status-line.bad {
+  background: var(--absent-bg);
+  border-color: var(--absent-border);
+  color: var(--absent);
+  font-weight: 600;
+}
+.verify-status-line.warn {
+  background: var(--late-bg);
+  border-color: var(--late-border);
+  color: var(--late);
+  font-weight: 600;
+}
+.camera-stage, .photo-preview-stage {
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0b1120;
+  max-height: 340px;
+  display: grid;
+  place-items: center;
+}
+.camera-stage video {
+  width: 100%;
+  max-height: 340px;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+.photo-preview-stage img {
+  width: 100%;
+  max-height: 340px;
+  object-fit: contain;
+  display: block;
+}
+.proof-photo-wrap {
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0b1120;
+  display: grid;
+  place-items: center;
+}
+.proof-photo-wrap img {
+  width: 100%;
+  max-height: 440px;
+  object-fit: contain;
+  display: block;
+}
+.proof-meta-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  font-size: 13px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 1120px) {
+  .verify-launch-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .checkin-live-meta {
+    align-items: flex-start;
+  }
+}
+@media (max-width: 560px) {
+  .verify-launch-grid {
+    grid-template-columns: 1fr;
+  }
+  .proof-meta-details {
+    grid-template-columns: 1fr;
+  }
+}
