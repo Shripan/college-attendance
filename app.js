@@ -3501,6 +3501,60 @@
     } else {
       renderDashboard();
     }
+
+    initPwaInstall();
+  }
+
+  // ================= Progressive Web App (Install & Service Worker) =================
+  let deferredInstallPrompt = null;
+
+  function isStandaloneMode() {
+    return window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  }
+
+  function initPwaInstall() {
+    const installBtn = $('#installAppBtn');
+    if (installBtn && isStandaloneMode()) {
+      installBtn.classList.add('hidden');
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      if (installBtn && !isStandaloneMode()) {
+        installBtn.classList.remove('hidden');
+      }
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      if (installBtn) installBtn.classList.add('hidden');
+      toast('RollCall installed on your device!', 'success');
+    });
+
+    if (installBtn) {
+      installBtn.addEventListener('click', async () => {
+        if (deferredInstallPrompt) {
+          deferredInstallPrompt.prompt();
+          const { outcome } = await deferredInstallPrompt.userChoice;
+          deferredInstallPrompt = null;
+          if (outcome === 'accepted') installBtn.classList.add('hidden');
+          return;
+        }
+        const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+        if (isIos) {
+          toast('On iPhone/iPad: tap Share (↑) in Safari, then "Add to Home Screen".', 'info');
+        } else {
+          toast('Open your browser menu (⋮) and choose "Install RollCall" or "Add to Home screen".', 'info');
+        }
+      });
+    }
+
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      navigator.serviceWorker.register('./sw.js').catch((err) => {
+        console.warn('Service worker registration skipped:', err);
+      });
+    }
   }
 
   init();
