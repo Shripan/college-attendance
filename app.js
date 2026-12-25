@@ -1635,9 +1635,12 @@
     $('#settingLateWeight').value = String(state.settings.lateWeight ?? 1);
     $('#settingExcusedPolicy').value = state.settings.excusedPolicy || 'exclude';
 
-    const fac = isFaculty();
+    const canEditSettings = !isCloud() || isAdmin();
+    const roBanner = $('#settingsReadOnlyBanner');
+    if (roBanner) roBanner.classList.toggle('hidden', canEditSettings);
+
     $$('#settingsForm input, #settingsForm select, #settingsForm button[type="submit"]').forEach((el) => {
-      el.disabled = !fac;
+      el.disabled = !canEditSettings;
     });
 
     // Campus GPS Geofence settings
@@ -1650,10 +1653,11 @@
       const gBadge = $('#campusGpsBadge');
       gBadge.className = `badge ${hasGps ? 'badge-success' : 'badge-neutral'}`;
       gBadge.textContent = hasGps ? `Set (${state.settings.campusRadiusM || 200} m)` : 'Not Configured';
-      $$('#campusGpsForm input, #campusGpsForm button').forEach((el) => { el.disabled = !fac; });
+      $$('#campusGpsForm input, #campusGpsForm button').forEach((el) => { el.disabled = !canEditSettings; });
     }
 
     // Departments manager chips
+    $$('#addDeptForm input, #addDeptForm button').forEach((el) => { el.disabled = !canEditSettings; });
     const deptWrap = $('#deptChipsContainer');
     if (deptWrap) {
       const depts = getAllDepartments();
@@ -1664,12 +1668,23 @@
               (d) => `
               <span class="dept-chip">
                 <span>${esc(d)}</span>
-                ${fac && customSet.has(d) ? `<button type="button" class="dept-chip-del" data-remove-dept="${esc(d)}" title="Remove department">&times;</button>` : ''}
+                ${canEditSettings && customSet.has(d) ? `<button type="button" class="dept-chip-del" data-remove-dept="${esc(d)}" title="Remove department">&times;</button>` : ''}
               </span>
             `
             )
             .join('')
         : `<span class="muted-meta">No departments added yet.</span>`;
+    }
+
+    // Data Backup & Management controls (read-only for non-admin in Cloud Mode)
+    ['#importJsonInput', '#resetDemoBtn', '#clearAllDataBtn'].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.disabled = !canEditSettings;
+    });
+    const importLabel = $('#importJsonInput')?.closest('.file-btn');
+    if (importLabel) {
+      importLabel.style.opacity = canEditSettings ? '' : '0.45';
+      importLabel.style.pointerEvents = canEditSettings ? '' : 'none';
     }
 
     // Cloud DB connection card (visible only to Admin when cloud is connected, or in unconfigured Local Mode)
@@ -2011,7 +2026,7 @@
     });
     $('#addDeptForm').addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (!isFaculty()) { toast('Faculty only.', 'error'); return; }
+      if (isCloud() && !isAdmin()) { toast('Admin only.', 'error'); return; }
       const name = $('#newDeptInput').value.trim();
       if (!name) return;
       if (!Array.isArray(state.departments)) state.departments = [...DEFAULT_DEPARTMENTS];
@@ -2036,7 +2051,7 @@
     });
     $('#deptChipsContainer').addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-remove-dept]');
-      if (!btn || !isFaculty()) return;
+      if (!btn || (isCloud() && !isAdmin())) return;
       const target = btn.dataset.removeDept;
       if (isCloud()) {
         try {
@@ -2486,6 +2501,7 @@
 
     // Settings — Campus GPS Geofence
     $('#useCurrentGpsBtn').addEventListener('click', async () => {
+      if (isCloud() && !isAdmin()) { toast('Admin only.', 'error'); return; }
       const btn = $('#useCurrentGpsBtn');
       btn.disabled = true;
       btn.textContent = 'Reading GPS...';
@@ -2503,7 +2519,7 @@
     });
     $('#campusGpsForm').addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (!isFaculty()) { toast('Faculty only.', 'error'); return; }
+      if (isCloud() && !isAdmin()) { toast('Admin only.', 'error'); return; }
       const latRaw = $('#settingCampusLat').value.trim();
       const lngRaw = $('#settingCampusLng').value.trim();
       const radius = Math.max(20, Math.min(5000, Number($('#settingCampusRadius').value) || 200));
@@ -2854,7 +2870,7 @@
     // Settings controls
     $('#settingsForm').addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (!isFaculty()) { toast('Only Faculty can update settings.', 'error'); return; }
+      if (isCloud() && !isAdmin()) { toast('Only Admin can update settings.', 'error'); return; }
       const updated = {
         ...state.settings,
         institution: $('#settingInstitution').value.trim() || 'My College',
@@ -3177,6 +3193,7 @@
       toast('Exported JSON backup.', 'success');
     });
     $('#importJsonInput').addEventListener('change', (e) => {
+      if (isCloud() && !isAdmin()) { toast('Admin only.', 'error'); return; }
       const file = e.target.files[0];
       if (!file) return;
       const reader = new FileReader();
@@ -3201,6 +3218,7 @@
       reader.readAsText(file);
     });
     $('#resetDemoBtn').addEventListener('click', () => {
+      if (isCloud() && !isAdmin()) { toast('Admin only.', 'error'); return; }
       if (confirm('Replace current data with the sample college demo dataset?')) {
         state = buildDemoState();
         manageCourseId = state.activeCourseId;
@@ -3213,6 +3231,7 @@
       }
     });
     $('#clearAllDataBtn').addEventListener('click', () => {
+      if (isCloud() && !isAdmin()) { toast('Admin only.', 'error'); return; }
       if (confirm('Permanently delete ALL courses, students, and attendance records from this browser?')) {
         state = buildEmptyState();
         manageCourseId = null;
