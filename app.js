@@ -138,7 +138,7 @@
     if (auth.status !== 'approved') return { label: 'Pending', cls: 'cr' };
     if (auth.role === 'faculty') return { label: 'Faculty', cls: 'faculty' };
     if (auth.crCourseIds.length) return { label: 'Class CR', cls: 'cr' };
-    return { label: 'Read-Only', cls: 'student' };
+    return { label: 'Student', cls: 'student' };
   }
 
   // Draft state for "Take Attendance" screen
@@ -323,6 +323,7 @@
     const dot = $('#cloudStatusDot');
     const lbl = $('#cloudStatusLabel');
     const roleEl = $('#sidebarRoleBadge');
+    const topRoleEl = $('#topbarRoleBadge');
     const emailEl = $('#accountEmailText');
     const authBtn = $('#authActionBtn');
     const syncBtn = $('#cloudSyncBtn');
@@ -337,6 +338,10 @@
         const r = getDisplayRole();
         roleEl.textContent = r.label;
         roleEl.className = `role-badge ${r.cls}`;
+        if (topRoleEl) {
+          topRoleEl.textContent = r.label;
+          topRoleEl.className = `role-badge topbar-role-badge ${r.cls}`;
+        }
         emailEl.textContent = auth.user.email || '';
         emailEl.classList.remove('hidden');
         authBtn.textContent = 'Sign Out';
@@ -344,6 +349,7 @@
         dot.className = 'cloud-dot warn';
         lbl.textContent = 'Cloud (Locked)';
         roleEl.classList.add('hidden');
+        topRoleEl?.classList.add('hidden');
         emailEl.classList.add('hidden');
         authBtn.textContent = 'Sign In';
       }
@@ -352,6 +358,7 @@
       dot.className = 'cloud-dot';
       lbl.textContent = 'Local Mode';
       roleEl.classList.add('hidden');
+      topRoleEl?.classList.add('hidden');
       emailEl.classList.add('hidden');
       authBtn.textContent = 'Connect / Sign In';
     }
@@ -1326,22 +1333,33 @@
       return;
     }
 
+    const courseCrEmails = new Set(getCourseEditors(course.id).map((e) => (e.email || '').toLowerCase()));
     tbody.innerHTML = roster
       .map((st) => {
         const stats = getStudentStats(course.id, st.id, sessions);
         const badge = eligibilityBadge(stats.rate, th);
+        const isCr = Boolean(st.email && courseCrEmails.has(st.email.toLowerCase()));
+        const roleTag = isCr
+          ? `<span class="inline-role-badge cr" title="Class CR for this course">CR</span>`
+          : `<span class="inline-role-badge student">Student</span>`;
+        const crToggleBtn = fac && st.email
+          ? `<button class="btn btn-ghost btn-sm" style="color:${isCr ? 'var(--late)' : 'var(--accent-text)'}" data-toggle-cr="${esc(st.id)}">${isCr ? 'Remove CR' : 'Make CR'}</button>`
+          : '';
         return `
           <tr>
             <td class="col-roll">${esc(st.roll)}</td>
-            <td><strong>${esc(st.name)}</strong></td>
+            <td><strong>${esc(st.name)}</strong>${roleTag}</td>
             <td style="color:var(--text-muted)">${esc(st.email || '—')}</td>
             <td class="tabular">${stats.rate !== null ? `${stats.P + stats.L}/${stats.P + stats.A + stats.L} (${stats.rate.toFixed(0)}%)` : '—'}</td>
             <td><span class="badge ${badge.cls}">${badge.label}</span></td>
             <td class="text-right">
               ${
                 fac
-                  ? `<button class="btn btn-ghost btn-sm" data-edit-student="${esc(st.id)}">Edit</button>
-                     <button class="btn btn-ghost btn-sm" style="color:var(--absent)" data-delete-student="${esc(st.id)}">Remove</button>`
+                  ? `<div class="roster-actions">
+                       ${crToggleBtn}
+                       <button class="btn btn-ghost btn-sm" data-edit-student="${esc(st.id)}">Edit</button>
+                       <button class="btn btn-ghost btn-sm" style="color:var(--absent)" data-delete-student="${esc(st.id)}">Remove</button>
+                     </div>`
                   : '<span class="muted-meta">—</span>'
               }
             </td>
@@ -1434,7 +1452,7 @@
             <div class="faculty-card-head">
               <div class="faculty-avatar">${esc(initials(f.name))}</div>
               <div class="faculty-card-info">
-                <div class="faculty-card-name">${esc(f.name)}</div>
+                <div class="faculty-card-name">${esc(f.name)}<span class="inline-role-badge faculty">Faculty</span></div>
                 <div class="faculty-card-meta">${esc(f.email || Array.from(f.departments).join(', ') || 'Faculty')}</div>
               </div>
               <span class="badge badge-info">${f.courses.length} subject${f.courses.length === 1 ? '' : 's'}</span>
@@ -1745,15 +1763,32 @@
     $('#authModalTitle').textContent = mode === 'signup' ? 'Create Easy Roll Account' : 'Sign In to Easy Roll Cloud';
   }
 
+  function isEmailAssignedAsAnyCr(email) {
+    if (!email) return false;
+    const target = String(email).toLowerCase();
+    return Object.values(state.courseEditorsByCourse || {}).some((list) =>
+      (list || []).some((ed) => (ed.email || '').toLowerCase() === target)
+    );
+  }
+
   function openCrModal() {
     const course = getCourse(manageCourseId);
     if (!course) return;
-    $('#crModalSubtitle').textContent = `${course.code} — ${course.title}: enter the Class CR's department, semester, name, and email.`;
+    $('#crModalSubtitle').textContent = `${course.code} — ${course.title}: pick an enrolled student or manually enter any Class CR's department, semester, name, and email.`;
     $('#crDeptInput').value = course.department || state.settings.department || '';
     $('#crSemesterInput').value = course.semester || 'Sem 5';
     $('#crNameInput').value = '';
     $('#crEmailInput').value = '';
     $('#crDeptFilter').value = 'all';
+
+    // Populate quick-pick dropdown from enrolled roster
+    const qp = $('#crQuickPickSelect');
+    if (qp) {
+      const roster = getRoster(manageCourseId).sort((a, b) => a.roll.localeCompare(b.roll, undefined, { numeric: true }));
+      qp.innerHTML = `<option value="">— Pick a student to auto-fill, or type manually below —</option>` +
+        roster.map((st) => `<option value="${esc(st.id)}">${esc(st.roll)} — ${esc(st.name)}${st.email ? ' (' + esc(st.email) + ')' : ' (no email)'}</option>`).join('');
+    }
+
     renderCrList();
     $('#crModal').classList.remove('hidden');
   }
@@ -1798,7 +1833,7 @@
               (ed) => `
               <div class="cr-item">
                 <div class="cr-item-main">
-                  <strong>${esc(ed.crName || ed.email.split('@')[0])}</strong>
+                  <strong>${esc(ed.crName || ed.email.split('@')[0])}<span class="inline-role-badge cr">CR</span></strong>
                   <span>${esc(ed.email)}${ed.semester ? ' · ' + esc(ed.semester) : ''}</span>
                 </div>
                 <button type="button" class="btn btn-ghost btn-sm" style="color:var(--absent)" data-revoke-cr="${esc(ed.id)}">Remove</button>
@@ -1850,9 +1885,17 @@
         const revokeBtn = !isSelf && st === 'approved'
           ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--absent)" data-set-user-status="${esc(p.id)}" data-status="rejected">Revoke</button>`
           : '';
+        const isCrAny = p.role === 'student' && isEmailAssignedAsAnyCr(p.email);
+        const userBadge = p.role === 'admin'
+          ? `<span class="inline-role-badge admin">Admin</span>`
+          : p.role === 'faculty'
+            ? `<span class="inline-role-badge faculty">Faculty</span>`
+            : isCrAny
+              ? `<span class="inline-role-badge cr">CR</span>`
+              : `<span class="inline-role-badge student">Student</span>`;
         return `
           <tr>
-            <td><strong>${esc(p.full_name || '—')}</strong></td>
+            <td><strong>${esc(p.full_name || '—')}</strong>${userBadge}</td>
             <td>${esc(p.email)}</td>
             <td>${stBadge}</td>
             <td>
@@ -2358,6 +2401,50 @@
     });
 
     $('#rosterTableBody').addEventListener('click', async (e) => {
+      const crBtn = e.target.closest('[data-toggle-cr]');
+      if (crBtn) {
+        if (!isFaculty()) { toast('Only Faculty or Admin can assign Class CRs.', 'error'); return; }
+        const st = getRoster(manageCourseId).find((s) => s.id === crBtn.dataset.toggleCr);
+        const course = getCourse(manageCourseId);
+        if (!st || !course || !st.email) return;
+        const email = st.email.trim().toLowerCase();
+        const existingEd = getCourseEditors(manageCourseId).find((x) => (x.email || '').toLowerCase() === email);
+        if (existingEd) {
+          if (isCloud()) {
+            try { await backend.removeCourseEditor(existingEd.id); }
+            catch (err) { toast(`Could not remove CR: ${err.message || err}`, 'error'); return; }
+          }
+          state.courseEditorsByCourse[manageCourseId] = getCourseEditors(manageCourseId).filter((x) => x.id !== existingEd.id);
+          saveState(state);
+          renderCoursesView();
+          toast(`Removed CR badge from ${st.name}.`, 'info');
+        } else {
+          let added = {
+            id: createId('cr'),
+            courseId: manageCourseId,
+            crName: st.name,
+            department: course.department || state.settings.department || '',
+            semester: course.semester || 'Sem 5',
+            email,
+            role: 'cr',
+          };
+          if (isCloud()) {
+            try {
+              added = await backend.addCourseEditor(manageCourseId, { crName: st.name, department: added.department, semester: added.semester, email }, auth.user?.id);
+            } catch (err) {
+              toast(`Could not assign CR: ${err.message || err}`, 'error');
+              return;
+            }
+          }
+          if (!state.courseEditorsByCourse) state.courseEditorsByCourse = {};
+          if (!state.courseEditorsByCourse[manageCourseId]) state.courseEditorsByCourse[manageCourseId] = [];
+          state.courseEditorsByCourse[manageCourseId].push(added);
+          saveState(state);
+          renderCoursesView();
+          toast(`Assigned ${st.name} as Class CR for ${course.code}!`, 'success');
+        }
+        return;
+      }
       const editBtn = e.target.closest('[data-edit-student]');
       if (editBtn) {
         if (!isFaculty()) return;
@@ -3040,6 +3127,18 @@
     });
 
     $('#manageCrsBtn').addEventListener('click', openCrModal);
+    $('#crQuickPickSelect')?.addEventListener('change', (e) => {
+      const sid = e.target.value;
+      if (!sid) return;
+      const st = getRoster(manageCourseId).find((s) => s.id === sid);
+      if (!st) return;
+      $('#crNameInput').value = st.name || '';
+      $('#crEmailInput').value = st.email || '';
+      if (st.year) {
+        const semSel = $('#crSemesterInput');
+        if (Array.from(semSel.options).some((o) => o.value === st.year)) semSel.value = st.year;
+      }
+    });
     $('#crDeptFilter').addEventListener('change', renderCrList);
     $('#addCrForm').addEventListener('submit', async (e) => {
       e.preventDefault();

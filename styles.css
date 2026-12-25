@@ -2328,3 +2328,55 @@ kbd {
   gap: 6px;
   flex-wrap: wrap;
 }
+
+/* ================= Distinct Role Badges (Admin / Faculty / CR / Student) ================= */
+.role-badge.topbar-role-badge {
+  margin-left: 0;
+  font-size: 11px;
+  padding: 4px 10px;
+  letter-spacing: 0.05em;
+  border: 1px solid transparent;
+}
+.role-badge.faculty {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: rgba(79, 70, 229, 0.28);
+}
+.role-badge.cr {
+  background: var(--late-bg);
+  color: var(--late);
+  border-color: var(--late-border);
+}
+.role-badge.student {
+  background: var(--excused-bg);
+  color: var(--excused);
+  border-color: var(--excused-border);
+}
+.role-badge.admin {
+  background: var(--absent-bg);
+  color: var(--absent);
+  border-color: var(--absent-border);
+}
+.inline-role-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  vertical-align: middle;
+  margin-left: 6px;
+}
+.inline-role-badge.faculty { background: var(--accent-soft); color: var(--accent-text); border: 1px solid rgba(79, 70, 229, 0.28); }
+.inline-role-badge.cr { background: var(--late-bg); color: var(--late); border: 1px solid var(--late-border); }
+.inline-role-badge.student { background: var(--excused-bg); color: var(--excused); border: 1px solid var(--excused-border); }
+.inline-role-badge.admin { background: var(--absent-bg); color: var(--absent); border: 1px solid var(--absent-border); }
+.roster-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
