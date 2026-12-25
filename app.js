@@ -396,6 +396,11 @@
       banner.innerHTML = '';
     }
 
+    // Hide topbar quick Take Attendance button for read-only students
+    const canTakeAny = !isCloud() || isFaculty() || auth.crCourseIds.length > 0;
+    const quickTakeBtn = $('#quickTakeBtn');
+    if (quickTakeBtn) quickTakeBtn.classList.toggle('hidden', !canTakeAny);
+
     // Show/hide top-level Faculty actions
     const addCourseBtn = $('#addCourseBtn');
     if (addCourseBtn) addCourseBtn.classList.toggle('hidden', !isFaculty());
@@ -622,8 +627,8 @@
               </div>
               <div class="sched-actions">
                 <span class="muted-meta">${esc(takenInfo)}</span>
-                <button class="btn ${taken ? 'btn-secondary' : 'btn-primary'} btn-sm" data-take-course="${esc(c.id)}">
-                  ${taken ? 'Edit' : 'Take Roll'}
+                <button class="btn ${canEditAttendance(c.id) && !taken ? 'btn-primary' : 'btn-secondary'} btn-sm" data-take-course="${esc(c.id)}">
+                  ${canEditAttendance(c.id) ? (taken ? 'Edit' : 'Take Roll') : 'View'}
                 </button>
               </div>
             </div>
@@ -863,6 +868,9 @@
     $('#focusRollCallBtn').disabled = !canEdit;
     $('#clearMarksBtn').disabled = !canEdit;
     $('#saveSessionBtn').disabled = !canEdit;
+    ['#markAllPresentBtn', '#markAllAbsentBtn', '#focusRollCallBtn', '#clearMarksBtn', '#saveSessionBtn'].forEach((sel) => {
+      $(sel)?.classList.toggle('hidden', !canEdit);
+    });
 
     const banner = $('#sessionStatusBanner');
     if (!canEdit) {
@@ -1148,6 +1156,7 @@
       )
       .join('');
 
+    const canEditMatrix = canEditAttendance(course.id);
     const bodyRows = roster
       .map((st) => {
         const stats = getStudentStats(course.id, st.id, sessions);
@@ -1155,7 +1164,7 @@
         const cells = sessions
           .map((s) => {
             const val = s.records?.[st.id] || 'U';
-            return `<td><button type="button" class="matrix-cell-btn ${val}" data-cycle-sid="${esc(st.id)}" data-cycle-ses="${esc(s.id)}" title="Click to change status">${val === 'U' ? '—' : val}</button></td>`;
+            return `<td><button type="button" ${canEditMatrix ? '' : 'disabled'} class="matrix-cell-btn ${val}" data-cycle-sid="${esc(st.id)}" data-cycle-ses="${esc(s.id)}" title="${canEditMatrix ? 'Click to change status' : 'Read-only (Students can only view)'}">${val === 'U' ? '—' : val}</button></td>`;
           })
           .join('');
         return `
@@ -1414,7 +1423,7 @@
                 </div>
                 <div class="faculty-subj-actions">
                   ${fac ? `<button type="button" class="btn btn-ghost btn-sm" data-edit-course-from-fac="${esc(c.id)}">Edit</button>` : ''}
-                  <button type="button" class="btn btn-secondary btn-sm" data-take-course="${esc(c.id)}">Roll</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-take-course="${esc(c.id)}">${canEditAttendance(c.id) ? 'Roll' : 'View'}</button>
                 </div>
               </div>
             `;
@@ -2109,6 +2118,7 @@
     });
 
     $('#markAllPresentBtn').addEventListener('click', () => {
+      if (!canEditAttendance(draft.courseId)) { toast('Only CRs, Faculty, or Admin can mark attendance.', 'error'); return; }
       getFilteredDraftStudents().forEach((item) => {
         draft.records[item.student.id] = 'P';
       });
@@ -2118,6 +2128,7 @@
       toast('Marked all visible students Present.', 'info');
     });
     $('#markAllAbsentBtn').addEventListener('click', () => {
+      if (!canEditAttendance(draft.courseId)) { toast('Only CRs, Faculty, or Admin can mark attendance.', 'error'); return; }
       getFilteredDraftStudents().forEach((item) => {
         draft.records[item.student.id] = 'A';
       });
@@ -2127,6 +2138,7 @@
       toast('Marked all visible students Absent.', 'info');
     });
     $('#clearMarksBtn').addEventListener('click', () => {
+      if (!canEditAttendance(draft.courseId)) { toast('Only CRs, Faculty, or Admin can edit attendance.', 'error'); return; }
       draft.records = {};
       draft.dirty = true;
       renderTakeRows();
@@ -2627,6 +2639,8 @@
     });
 
     $('#approveAllVerifiedBtn').addEventListener('click', async () => {
+      const courseId = $('#verifyCourseSelect')?.value || activeCheckinSession?.courseId;
+      if (!canEditAttendance(courseId)) { toast('Only CRs, Faculty, or Admin can approve attendance.', 'error'); return; }
       const toApprove = verifySubmissions.filter((s) => s.status === 'pending' && s.withinGeofence);
       if (!toApprove.length) {
         toast('No pending students inside the campus geofence.', 'info');
@@ -3299,6 +3313,7 @@
         const activeRow = $('#takeAttendanceBody tr.active-row');
         activeRow?.scrollIntoView({ block: 'nearest' });
       } else if (['p', 'a', 'l', 'e'].includes(k)) {
+        if (!canEditAttendance(draft.courseId)) return;
         const sid = list[draft.activeRowIdx]?.student.id;
         if (sid) setStudentMark(sid, k.toUpperCase(), true);
       }

@@ -1464,7 +1464,8 @@ kbd {
   cursor: pointer;
   transition: transform 0.08s;
 }
-.matrix-cell-btn:hover { transform: scale(1.08); }
+.matrix-cell-btn:hover:not(:disabled) { transform: scale(1.08); }
+.matrix-cell-btn:disabled { cursor: default; opacity: 0.92; }
 .matrix-cell-btn.P { background: var(--present-bg); color: var(--present); border-color: var(--present-border); }
 .matrix-cell-btn.A { background: var(--absent-bg); color: var(--absent); border-color: var(--absent-border); }
 .matrix-cell-btn.L { background: var(--late-bg); color: var(--late); border-color: var(--late-border); }
