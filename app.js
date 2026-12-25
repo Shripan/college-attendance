@@ -1640,8 +1640,11 @@
         : `<span class="muted-meta">No departments added yet.</span>`;
     }
 
-    // Cloud DB connection card
-    if (backend) {
+    // Cloud DB connection card (visible only to Admin when cloud is connected, or in unconfigured Local Mode)
+    const cloudDbCard = $('#cloudDbCard');
+    const canManageCloud = !isCloud() || isAdmin();
+    if (cloudDbCard) cloudDbCard.classList.toggle('hidden', !canManageCloud);
+    if (backend && canManageCloud) {
       const cfg = backend.getConfig();
       $('#cfgSupabaseUrl').value = cfg.url || '';
       $('#cfgSupabaseKey').value = cfg.anonKey || '';
@@ -1655,7 +1658,7 @@
         badge.textContent = 'Local Mode';
         $('#cloudCardSubtitle').textContent = 'Connect Postgres + Auth so Faculty & Class CRs sync across devices';
       }
-      $('#pushLocalToCloudBtn').classList.toggle('hidden', !(isCloud() && isFaculty()));
+      $('#pushLocalToCloudBtn').classList.toggle('hidden', !(isCloud() && isAdmin()));
     }
 
     // Admin Role Management
@@ -2977,6 +2980,7 @@
 
     $('#cloudConfigForm').addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (isCloud() && !isAdmin()) { toast('Admin only.', 'error'); return; }
       if (!backend) {
         toast('Supabase adapter failed to load.', 'error');
         return;
@@ -3001,6 +3005,7 @@
     });
 
     $('#disconnectCloudBtn').addEventListener('click', async () => {
+      if (isCloud() && !isAdmin()) { toast('Admin only.', 'error'); return; }
       if (!backend) return;
       if (auth.user) {
         try { await backend.signOut(); } catch { /* ignore */ }
@@ -3018,7 +3023,7 @@
     });
 
     $('#pushLocalToCloudBtn').addEventListener('click', async () => {
-      if (!isCloud() || !isFaculty()) return;
+      if (!isCloud() || !isAdmin()) { toast('Admin only.', 'error'); return; }
       if (!confirm('Upload your current browser courses, students, and sessions to Supabase? Existing rows with matching IDs will be updated.')) return;
       try {
         await backend.pushLocalStateToCloud(loadState(), auth.user?.id);
