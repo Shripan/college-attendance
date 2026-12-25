@@ -159,7 +159,7 @@
     const userEmail = String(user.email || '').toLowerCase();
     const { data: crRows, error: crErr } = await sb
       .from('course_editors')
-      .select('id, course_id, user_id, email, label')
+      .select('id, course_id, user_id, email, cr_name, department, semester')
       .or(`user_id.eq.${user.id},email.ilike.${userEmail}`);
 
     if (crErr) throw crErr;
