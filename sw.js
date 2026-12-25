@@ -1,10 +1,10 @@
 /* ==========================================================
-   RollCall — Service Worker (sw.js)
+   Easy Roll — Service Worker (sw.js)
    Network-first for app shell so updates arrive promptly;
    never caches Supabase API calls or non-GET requests.
    ========================================================== */
 
-const CACHE_NAME = 'rollcall-pwa-v1';
+const CACHE_NAME = 'easyroll-pwa-v2';
 const APP_SHELL = [
   './',
   './index.html',

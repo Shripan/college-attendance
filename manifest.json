@@ -1,6 +1,6 @@
 {
-  "name": "RollCall — College Classroom Attendance",
-  "short_name": "RollCall",
+  "name": "Easy Roll — College Classroom Attendance",
+  "short_name": "Easy Roll",
   "description": "College classroom attendance tracker with Faculty & Class CR permissions, Supabase sync, and live GPS + camera verification.",
   "id": "./",
   "start_url": "./index.html",

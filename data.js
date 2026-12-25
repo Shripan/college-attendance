@@ -1,5 +1,5 @@
 /* ==========================================================
-   RollCall — Storage Layer & Realistic College Demo Dataset
+   Easy Roll — Storage Layer & Realistic College Demo Dataset
    ========================================================== */
 
 const STORAGE_KEY = 'rollcall_college_attendance_v1';
@@ -37,7 +37,7 @@ function buildDemoState() {
   const rand = mulberry32(202612);
 
   const settings = {
-    institution: 'Apex Institute of Technology',
+    institution: 'National Institute of Electronics and Information Technology',
     department: 'Computer Science & Engineering',
     term: 'Fall 2026',
     instructor: 'Dr. Ananya Kulkarni',

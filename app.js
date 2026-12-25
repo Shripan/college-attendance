@@ -1,5 +1,5 @@
 /* ==========================================================
-   RollCall — College Classroom Attendance Application Logic
+   Easy Roll — College Classroom Attendance Application Logic
    ========================================================== */
 
 (function () {
@@ -301,7 +301,10 @@
   }
 
   function syncShellLabels() {
-    $('#sidebarInstitution').textContent = state.settings.institution || 'Faculty Portal';
+    const instEl = $('#sidebarInstitution');
+    const instName = state.settings.institution || 'Faculty Portal';
+    instEl.textContent = instName;
+    instEl.title = instName;
     $('#sidebarTerm').textContent = state.settings.term || 'Current Term';
     $('#sidebarDept').textContent = state.settings.department || '';
     $('#demoDataNote').classList.toggle('hidden', isCloud() || !state.isDemo);
@@ -1679,7 +1682,7 @@
     $$('#authModeToggle .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.authMode === mode));
     $('#authNameField').classList.toggle('hidden', mode !== 'signup');
     $('#authSubmitBtn').textContent = mode === 'signup' ? 'Create Account' : 'Sign In';
-    $('#authModalTitle').textContent = mode === 'signup' ? 'Create RollCall Account' : 'Sign In to RollCall Cloud';
+    $('#authModalTitle').textContent = mode === 'signup' ? 'Create Easy Roll Account' : 'Sign In to Easy Roll Cloud';
   }
 
   function openCrModal() {
@@ -2981,7 +2984,7 @@
     });
 
     $('#exportJsonBtn').addEventListener('click', () => {
-      downloadFile(`rollcall_backup_${getTodayISO()}.json`, JSON.stringify(state, null, 2), 'application/json');
+      downloadFile(`easyroll_backup_${getTodayISO()}.json`, JSON.stringify(state, null, 2), 'application/json');
       toast('Exported JSON backup.', 'success');
     });
     $('#importJsonInput').addEventListener('change', (e) => {
@@ -3460,7 +3463,7 @@
         auth.crCourseIds = [];
       }
     } catch (err) {
-      console.warn('RollCall cloud init:', err);
+      console.warn('Easy Roll cloud init:', err);
       auth.role = 'anon';
     }
     backend.onAuthStateChange((_event, session) => {
@@ -3475,6 +3478,10 @@
   }
 
   async function init() {
+    if (!state.settings?.institution || state.settings.institution === 'Apex Institute of Technology') {
+      state.settings.institution = 'National Institute of Electronics and Information Technology';
+      saveState(state);
+    }
     applyTheme(state.settings?.theme || 'light');
     if (backend && backend.init()) {
       auth.cloudEnabled = true;
@@ -3529,7 +3536,7 @@
     window.addEventListener('appinstalled', () => {
       deferredInstallPrompt = null;
       if (installBtn) installBtn.classList.add('hidden');
-      toast('RollCall installed on your device!', 'success');
+      toast('Easy Roll installed on your device!', 'success');
     });
 
     if (installBtn) {
@@ -3545,7 +3552,7 @@
         if (isIos) {
           toast('On iPhone/iPad: tap Share (↑) in Safari, then "Add to Home Screen".', 'info');
         } else {
-          toast('Open your browser menu (⋮) and choose "Install RollCall" or "Add to Home screen".', 'info');
+          toast('Open your browser menu (⋮) and choose "Install Easy Roll" or "Add to Home screen".', 'info');
         }
       });
     }
