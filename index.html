@@ -145,6 +145,20 @@
         <!-- Cloud Sign-in / Read-only Notice Banner -->
         <div class="access-banner hidden" id="accessBanner"></div>
 
+        <!-- Pending / Rejected Approval Gate (blocks app access until Admin approves) -->
+        <div class="approval-gate hidden" id="approvalGate">
+          <div class="approval-gate-card">
+            <div class="approval-gate-icon" id="approvalGateIcon">⏳</div>
+            <h2 id="approvalGateTitle">Account Pending Admin Approval</h2>
+            <p id="approvalGateMessage">Your account has been created, and the Admin must approve your access before you can enter Easy Roll.</p>
+            <div class="approval-gate-meta" id="approvalGateEmail"></div>
+            <div class="approval-gate-actions">
+              <button type="button" class="btn btn-primary" id="checkApprovalBtn">Check Approval Status</button>
+              <button type="button" class="btn btn-secondary" id="gateSignOutBtn">Sign Out</button>
+            </div>
+          </div>
+        </div>
+
         <!-- VIEW: DASHBOARD -->
         <section class="view active" id="view-dashboard" aria-label="Dashboard">
           <div class="kpi-grid" id="dashboardKpis"></div>
@@ -750,12 +764,20 @@
             </div>
 
             <div class="card hidden" id="adminRolesCard" style="grid-column: 1 / -1;">
-              <div class="card-header">
+              <div class="card-header wrap">
                 <div>
-                  <h2 class="card-title">User Role Management (Admin)</h2>
-                  <p class="card-subtitle">Promote signed-up teachers to <strong>Faculty</strong>. To assign a <strong>Class CR</strong> for a specific course, use Courses &amp; Students → Manage Class CRs.</p>
+                  <h2 class="card-title">User Approvals &amp; Role Management (Admin) <span class="badge badge-warning hidden" id="pendingApprovalsBadge">0 pending</span></h2>
+                  <p class="card-subtitle">Manually approve or reject signed-up students &amp; faculty before they can enter Easy Roll, and assign roles. Use <strong>Courses &amp; Students → Manage Class CRs</strong> to grant CR roll-call access.</p>
                 </div>
-                <button type="button" class="btn btn-secondary btn-sm" id="refreshProfilesBtn">Refresh Users</button>
+                <div class="toolbar-right">
+                  <div class="filter-pills" id="adminStatusFilters">
+                    <button type="button" class="pill active" data-admin-filter="all">All</button>
+                    <button type="button" class="pill" data-admin-filter="pending">Pending</button>
+                    <button type="button" class="pill" data-admin-filter="approved">Approved</button>
+                    <button type="button" class="pill" data-admin-filter="rejected">Rejected</button>
+                  </div>
+                  <button type="button" class="btn btn-secondary btn-sm" id="refreshProfilesBtn">Refresh Users</button>
+                </div>
               </div>
               <div class="table-wrap">
                 <table class="data-table">
@@ -763,6 +785,7 @@
                     <tr>
                       <th>Name</th>
                       <th>Email</th>
+                      <th>Approval</th>
                       <th>Role</th>
                       <th class="text-right">Action</th>
                     </tr>

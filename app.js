@@ -96,10 +96,18 @@
     user: null,
     profile: null,
     role: 'local', // 'local' | 'anon' | 'student' | 'faculty' | 'admin'
+    status: 'approved', // 'pending' | 'approved' | 'rejected' | 'none'
     crCourseIds: [],
     mode: 'signin',
     syncing: false,
   };
+  let adminProfilesCache = [];
+  let adminStatusFilter = 'all';
+
+  function isApproved() {
+    if (!isCloud() || !auth.user) return true;
+    return auth.role === 'admin' || auth.status === 'approved';
+  }
 
   function isCloud() {
     return auth.cloudEnabled && Boolean(backend && backend.isConfigured());
@@ -109,15 +117,15 @@
   }
   function isFaculty() {
     if (!isCloud()) return true; // Local offline demo mode allows full editing
-    return auth.role === 'admin' || auth.role === 'faculty';
+    return isApproved() && (auth.role === 'admin' || auth.role === 'faculty');
   }
   function isCourseCr(courseId) {
-    if (!isCloud() || !courseId) return false;
+    if (!isCloud() || !courseId || !isApproved()) return false;
     return auth.crCourseIds.includes(courseId);
   }
   function canEditAttendance(courseId) {
     if (!isCloud()) return true;
-    return isFaculty() || isCourseCr(courseId);
+    return isApproved() && (isFaculty() || isCourseCr(courseId));
   }
   function getCourseEditors(courseId) {
     return (state.courseEditorsByCourse && state.courseEditorsByCourse[courseId]) || [];
@@ -126,6 +134,8 @@
     if (!isCloud()) return null;
     if (!auth.user) return { label: 'Signed Out', cls: 'student' };
     if (auth.role === 'admin') return { label: 'Admin', cls: 'admin' };
+    if (auth.status === 'rejected') return { label: 'Rejected', cls: 'admin' };
+    if (auth.status !== 'approved') return { label: 'Pending', cls: 'cr' };
     if (auth.role === 'faculty') return { label: 'Faculty', cls: 'faculty' };
     if (auth.crCourseIds.length) return { label: 'Class CR', cls: 'cr' };
     return { label: 'Read-Only', cls: 'student' };
@@ -346,8 +356,30 @@
       authBtn.textContent = 'Connect / Sign In';
     }
 
+    // Approval Gate (blocks unapproved/rejected users from entering Easy Roll)
+    const gate = $('#approvalGate');
+    const blocked = isCloud() && Boolean(auth.user) && !isApproved();
+    $('#appShell').classList.toggle('approval-blocked', blocked);
+    if (gate) {
+      gate.classList.toggle('hidden', !blocked);
+      if (blocked) {
+        const isRej = auth.status === 'rejected';
+        $('#approvalGateIcon').textContent = isRej ? '⛔' : '⏳';
+        $('#approvalGateIcon').className = `approval-gate-icon${isRej ? ' rejected' : ''}`;
+        $('#approvalGateTitle').textContent = isRej ? 'Access Not Approved' : 'Waiting for Admin Approval';
+        $('#approvalGateMessage').textContent = isRej
+          ? 'Your request to access Easy Roll was rejected by the Admin. Please contact your department administrator if you believe this is a mistake.'
+          : 'Your account has been created successfully. For security, an Admin must manually approve your student or faculty account before you can enter Easy Roll.';
+        $('#approvalGateEmail').textContent = auth.user.email || '';
+        $('#checkApprovalBtn').classList.toggle('hidden', isRej);
+      }
+    }
+
     // Access banner
-    if (isCloud() && !auth.user) {
+    if (blocked) {
+      banner.className = 'access-banner hidden';
+      banner.innerHTML = '';
+    } else if (isCloud() && !auth.user) {
       banner.className = 'access-banner';
       banner.innerHTML = `<span><strong>Cloud Database Connected:</strong> Sign in with your Faculty, Class CR, or Student account to load live attendance records.</span><button type="button" class="btn btn-primary btn-sm" id="bannerSignInBtn">Sign In</button>`;
       const b = $('#bannerSignInBtn');
@@ -1756,32 +1788,77 @@
       .join('');
   }
 
-  async function loadAdminProfiles() {
+  function renderAdminProfilesTable() {
     const tbody = $('#adminProfilesBody');
-    if (!isCloud() || !isAdmin()) return;
-    tbody.innerHTML = `<tr><td colspan="4" class="muted-meta">Loading users...</td></tr>`;
-    try {
-      const profiles = await backend.listProfiles();
-      tbody.innerHTML = profiles
-        .map(
-          (p) => `
+    const badge = $('#pendingApprovalsBadge');
+    const pendingCount = adminProfilesCache.filter((p) => (p.status || 'pending') === 'pending' && p.role !== 'admin').length;
+    if (badge) {
+      badge.textContent = `${pendingCount} pending`;
+      badge.classList.toggle('hidden', pendingCount === 0);
+    }
+
+    const filtered = adminProfilesCache.filter((p) => {
+      const st = p.role === 'admin' ? 'approved' : (p.status || 'pending');
+      return adminStatusFilter === 'all' || st === adminStatusFilter;
+    });
+
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="muted-meta" style="text-align:center;padding:18px;">No users match this filter.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered
+      .map((p) => {
+        const isSelf = p.id === auth.user?.id;
+        const st = p.role === 'admin' ? 'approved' : (p.status || 'pending');
+        const stBadge =
+          st === 'approved'
+            ? `<span class="badge badge-success">Approved</span>`
+            : st === 'rejected'
+              ? `<span class="badge badge-danger">Rejected</span>`
+              : `<span class="badge badge-warning">Pending</span>`;
+        const approveBtn = !isSelf && st !== 'approved'
+          ? `<button type="button" class="btn btn-primary btn-sm" data-set-user-status="${esc(p.id)}" data-status="approved">Approve</button>`
+          : '';
+        const rejectBtn = !isSelf && st === 'pending'
+          ? `<button type="button" class="btn btn-danger btn-sm" data-set-user-status="${esc(p.id)}" data-status="rejected">Reject</button>`
+          : '';
+        const revokeBtn = !isSelf && st === 'approved'
+          ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--absent)" data-set-user-status="${esc(p.id)}" data-status="rejected">Revoke</button>`
+          : '';
+        return `
           <tr>
             <td><strong>${esc(p.full_name || '—')}</strong></td>
             <td>${esc(p.email)}</td>
-            <td><span class="role-badge ${esc(p.role)}">${esc(p.role)}</span></td>
-            <td class="text-right">
-              <select class="select-control compact" data-set-user-role="${esc(p.id)}" ${p.id === auth.user?.id ? 'disabled title="You cannot demote yourself"' : ''}>
-                <option value="student" ${p.role === 'student' ? 'selected' : ''}>Student (Read-Only)</option>
+            <td>${stBadge}</td>
+            <td>
+              <select class="select-control compact" data-set-user-role="${esc(p.id)}" ${isSelf ? 'disabled title="You cannot demote yourself"' : ''}>
+                <option value="student" ${p.role === 'student' ? 'selected' : ''}>Student</option>
                 <option value="faculty" ${p.role === 'faculty' ? 'selected' : ''}>Faculty</option>
                 <option value="admin" ${p.role === 'admin' ? 'selected' : ''}>Admin</option>
               </select>
             </td>
+            <td class="text-right">
+              <div class="admin-action-cell">
+                ${approveBtn}${rejectBtn}${revokeBtn}
+                ${isSelf ? '<span class="muted-meta">Owner</span>' : ''}
+              </div>
+            </td>
           </tr>
-        `
-        )
-        .join('');
+        `;
+      })
+      .join('');
+  }
+
+  async function loadAdminProfiles() {
+    const tbody = $('#adminProfilesBody');
+    if (!isCloud() || !isAdmin()) return;
+    tbody.innerHTML = `<tr><td colspan="5" class="muted-meta">Loading users...</td></tr>`;
+    try {
+      adminProfilesCache = await backend.listProfiles();
+      renderAdminProfilesTable();
     } catch (err) {
-      tbody.innerHTML = `<tr><td colspan="4" style="color:var(--absent)">Failed to load users: ${esc(err.message)}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="5" style="color:var(--absent)">Failed to load users: ${esc(err.message)}</td></tr>`;
     }
   }
 
@@ -1793,7 +1870,17 @@
       const access = await backend.loadUserAccess(auth.user);
       auth.profile = access.profile;
       auth.role = access.role;
+      auth.status = access.status || (access.role === 'admin' ? 'approved' : 'pending');
       auth.crCourseIds = access.crCourseIds;
+
+      // Do not query protected tables if user is pending/rejected
+      if (!isApproved()) {
+        auth.syncing = false;
+        syncShellLabels();
+        renderCurrentView();
+        if (showToast) toast('Still waiting for Admin approval.', 'info');
+        return;
+      }
 
       const remote = await backend.fetchAllData();
       state.isDemo = false;
@@ -3034,7 +3121,42 @@
       }
     });
 
+    $('#checkApprovalBtn').addEventListener('click', () => syncFromCloud(true));
+    $('#gateSignOutBtn').addEventListener('click', async () => {
+      if (isCloud()) await backend.signOut();
+      auth.user = null;
+      auth.profile = null;
+      auth.role = 'anon';
+      auth.status = 'none';
+      auth.crCourseIds = [];
+      syncShellLabels();
+      renderCurrentView();
+      toast('Signed out.', 'info');
+    });
+
+    $$('#adminStatusFilters .pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        $$('#adminStatusFilters .pill').forEach((p) => p.classList.toggle('active', p === pill));
+        adminStatusFilter = pill.dataset.adminFilter;
+        renderAdminProfilesTable();
+      });
+    });
+
     $('#refreshProfilesBtn').addEventListener('click', loadAdminProfiles);
+    $('#adminProfilesBody').addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-set-user-status]');
+      if (!btn || !isAdmin()) return;
+      const pid = btn.dataset.setUserStatus;
+      const newStatus = btn.dataset.status;
+      try {
+        await backend.updateUserStatus(pid, newStatus);
+        const label = newStatus === 'approved' ? 'approved' : 'rejected / revoked';
+        toast(`User ${label}.`, newStatus === 'approved' ? 'success' : 'info');
+        loadAdminProfiles();
+      } catch (err) {
+        toast(`Failed to update approval: ${err.message || err}`, 'error');
+      }
+    });
     $('#adminProfilesBody').addEventListener('change', async (e) => {
       const sel = e.target.closest('[data-set-user-role]');
       if (!sel || !isAdmin()) return;

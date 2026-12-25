@@ -146,29 +146,36 @@
   // ---------------- Data Loading ----------------
   async function loadUserAccess(user) {
     const sb = requireClient();
-    if (!user) return { profile: null, role: 'anon', crCourseIds: [] };
+    if (!user) return { profile: null, role: 'anon', status: 'none', crCourseIds: [] };
 
     const { data: profile, error: profErr } = await sb
       .from('profiles')
-      .select('id, email, full_name, role')
+      .select('id, email, full_name, role, status')
       .eq('id', user.id)
       .maybeSingle();
 
     if (profErr) throw profErr;
 
     const userEmail = String(user.email || '').toLowerCase();
-    const { data: crRows, error: crErr } = await sb
-      .from('course_editors')
-      .select('id, course_id, user_id, email, cr_name, department, semester')
-      .or(`user_id.eq.${user.id},email.ilike.${userEmail}`);
-
-    if (crErr) throw crErr;
-
-    const crCourseIds = [...new Set((crRows || []).map((r) => r.course_id))];
     const role = profile?.role || 'student';
+    const status = role === 'admin' ? 'approved' : (profile?.status || 'pending');
+
+    // Only load CR assignments if approved
+    let crCourseIds = [];
+    if (status === 'approved') {
+      const { data: crRows, error: crErr } = await sb
+        .from('course_editors')
+        .select('id, course_id, user_id, email, cr_name, department, semester')
+        .or(`user_id.eq.${user.id},email.ilike.${userEmail}`);
+
+      if (crErr) throw crErr;
+      crCourseIds = [...new Set((crRows || []).map((r) => r.course_id))];
+    }
+
     return {
-      profile: profile || { id: user.id, email: userEmail, full_name: userEmail.split('@')[0], role: 'student' },
+      profile: profile || { id: user.id, email: userEmail, full_name: userEmail.split('@')[0], role: 'student', status: 'pending' },
       role,
+      status,
       crCourseIds,
     };
   }
@@ -425,20 +432,26 @@
     if (error) throw error;
   }
 
-  // ---------------- Admin Role Management ----------------
+  // ---------------- Admin Role & Approval Management ----------------
   async function listProfiles() {
     const sb = requireClient();
     const { data, error } = await sb
       .from('profiles')
-      .select('id, email, full_name, role, created_at')
-      .order('created_at', { ascending: true });
+      .select('id, email, full_name, role, status, created_at')
+      .order('created_at', { ascending: false });
     if (error) throw error;
     return data || [];
   }
 
   async function updateUserRole(profileId, newRole) {
     const sb = requireClient();
-    const { error } = await sb.from('profiles').update({ role: newRole }).eq('id', profileId);
+    const { error } = await sb.from('profiles').update({ role: newRole, updated_at: new Date().toISOString() }).eq('id', profileId);
+    if (error) throw error;
+  }
+
+  async function updateUserStatus(profileId, newStatus) {
+    const sb = requireClient();
+    const { error } = await sb.from('profiles').update({ status: newStatus, updated_at: new Date().toISOString() }).eq('id', profileId);
     if (error) throw error;
   }
 
@@ -709,6 +722,7 @@
     removeCourseEditor,
     listProfiles,
     updateUserRole,
+    updateUserStatus,
     pushLocalStateToCloud,
     createCheckinSession,
     closeCheckinSession,
