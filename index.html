@@ -1064,6 +1064,9 @@
             <label for="authPasswordInput">Password</label>
             <input type="password" id="authPasswordInput" class="input-control" placeholder="Minimum 6 characters" minlength="6" required />
           </div>
+          <div style="display:flex;justify-content:flex-end;margin-top:-6px;" id="forgotPwdRow">
+            <button type="button" class="btn btn-ghost btn-sm" id="forgotPasswordBtn" style="padding:2px 6px;font-size:12px;">Forgot password?</button>
+          </div>
           <div class="form-actions">
             <button type="button" class="btn btn-secondary" data-close="authModal">Cancel</button>
             <button type="submit" class="btn btn-primary" id="authSubmitBtn">Sign In</button>
@@ -1161,6 +1164,31 @@
     <option value="Mathematics &amp; Humanities"></option>
     <option value="Business Administration"></option>
   </datalist>
+
+  <!-- MODAL: Set New Password (after clicking Supabase reset email link) -->
+  <div class="modal-overlay hidden" id="resetPwdModal" role="dialog" aria-modal="true" aria-labelledby="resetPwdModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="resetPwdModalTitle">Set New Password</h3>
+        <button class="icon-btn modal-close" data-close="resetPwdModal" aria-label="Close">&times;</button>
+      </div>
+      <form id="resetPwdForm" class="modal-body form-stack">
+        <div id="resetPwdError" class="auth-error hidden"></div>
+        <div class="field">
+          <label for="newPwdInput">New Password *</label>
+          <input type="password" id="newPwdInput" class="input-control" placeholder="Minimum 6 characters" minlength="6" required />
+        </div>
+        <div class="field">
+          <label for="confirmPwdInput">Confirm New Password *</label>
+          <input type="password" id="confirmPwdInput" class="input-control" placeholder="Re-enter password" minlength="6" required />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close="resetPwdModal">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="resetPwdSubmitBtn">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- MODAL: Proof Photo Preview -->
   <div class="modal-overlay hidden" id="proofModal" role="dialog" aria-modal="true" aria-labelledby="proofModalTitle">

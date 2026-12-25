@@ -123,6 +123,20 @@
     return data;
   }
 
+  async function resetPassword(email) {
+    const sb = requireClient();
+    const redirectTo = `${window.location.origin}${window.location.pathname}`;
+    const { error } = await sb.auth.resetPasswordForEmail(String(email).trim().toLowerCase(), { redirectTo });
+    if (error) throw error;
+  }
+
+  async function updatePassword(newPassword) {
+    const sb = requireClient();
+    const { data, error } = await sb.auth.updateUser({ password: String(newPassword) });
+    if (error) throw error;
+    return data;
+  }
+
   async function signOut() {
     if (!client) return;
     const { error } = await client.auth.signOut();
@@ -676,6 +690,8 @@
     onAuthStateChange,
     signIn,
     signUp,
+    resetPassword,
+    updatePassword,
     signOut,
     loadUserAccess,
     fetchAllData,

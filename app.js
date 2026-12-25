@@ -1681,6 +1681,7 @@
     auth.mode = mode;
     $$('#authModeToggle .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.authMode === mode));
     $('#authNameField').classList.toggle('hidden', mode !== 'signup');
+    $('#forgotPwdRow')?.classList.toggle('hidden', mode !== 'signin');
     $('#authSubmitBtn').textContent = mode === 'signup' ? 'Create Account' : 'Sign In';
     $('#authModalTitle').textContent = mode === 'signup' ? 'Create Easy Roll Account' : 'Sign In to Easy Roll Cloud';
   }
@@ -2857,6 +2858,67 @@
       }
     });
 
+    $('#forgotPasswordBtn').addEventListener('click', async () => {
+      if (!isCloud()) {
+        toast('Connect Supabase first to reset cloud passwords.', 'info');
+        return;
+      }
+      const email = $('#authEmailInput').value.trim();
+      const errBox = $('#authErrorBox');
+      const okBox = $('#authSuccessBox');
+      errBox.classList.add('hidden');
+      okBox.classList.add('hidden');
+      if (!email) {
+        errBox.textContent = 'Enter your college email above first, then click Forgot password?';
+        errBox.classList.remove('hidden');
+        $('#authEmailInput').focus();
+        return;
+      }
+      try {
+        $('#forgotPasswordBtn').disabled = true;
+        await backend.resetPassword(email);
+        okBox.textContent = `Password reset link sent to ${email}! Check your inbox (and spam folder).`;
+        okBox.classList.remove('hidden');
+      } catch (err) {
+        errBox.textContent = err.message || 'Could not send reset email.';
+        errBox.classList.remove('hidden');
+      } finally {
+        $('#forgotPasswordBtn').disabled = false;
+      }
+    });
+
+    $('#resetPwdForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const p1 = $('#newPwdInput').value;
+      const p2 = $('#confirmPwdInput').value;
+      const errEl = $('#resetPwdError');
+      errEl.classList.add('hidden');
+      if (p1.length < 6) {
+        errEl.textContent = 'Password must be at least 6 characters.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (p1 !== p2) {
+        errEl.textContent = 'Passwords do not match.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      try {
+        $('#resetPwdSubmitBtn').disabled = true;
+        await backend.updatePassword(p1);
+        $('#resetPwdModal').classList.add('hidden');
+        $('#newPwdInput').value = '';
+        $('#confirmPwdInput').value = '';
+        toast('Password updated! You are signed in.', 'success');
+        await syncFromCloud(false);
+      } catch (err) {
+        errEl.textContent = err.message || 'Could not update password.';
+        errEl.classList.remove('hidden');
+      } finally {
+        $('#resetPwdSubmitBtn').disabled = false;
+      }
+    });
+
     $('#manageCrsBtn').addEventListener('click', openCrModal);
     $('#crDeptFilter').addEventListener('change', renderCrList);
     $('#addCrForm').addEventListener('submit', async (e) => {
@@ -3466,8 +3528,14 @@
       console.warn('Easy Roll cloud init:', err);
       auth.role = 'anon';
     }
-    backend.onAuthStateChange((_event, session) => {
+    backend.onAuthStateChange((event, session) => {
       auth.user = session?.user || null;
+      if (event === 'PASSWORD_RECOVERY') {
+        $('#authModal')?.classList.add('hidden');
+        $('#resetPwdError')?.classList.add('hidden');
+        $('#resetPwdModal')?.classList.remove('hidden');
+        return;
+      }
       if (!auth.user && isCloud()) {
         auth.role = 'anon';
         auth.crCourseIds = [];
