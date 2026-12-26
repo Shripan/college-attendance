@@ -1677,6 +1677,60 @@ kbd {
   padding: 0 2px;
 }
 .dept-chip-del:hover { color: var(--absent); }
+.subject-add-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr) minmax(0, 0.9fr) minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 16px;
+}
+.subjects-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.subject-dept-group {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--bg-muted);
+}
+.subject-dept-heading {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-bottom: 8px;
+}
+.subject-sem-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.subject-sem-row:first-of-type { border-top: none; padding-top: 2px; }
+.subject-sem-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  min-width: 68px;
+  padding-top: 6px;
+}
+.subject-sem-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1;
+}
+@media (max-width: 1200px) {
+  .subject-add-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .subject-add-grid { grid-template-columns: 1fr; }
+}
 .settings-grid {
   display: grid;
   grid-template-columns: 1.2fr 1fr;

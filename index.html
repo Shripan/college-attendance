@@ -889,6 +889,66 @@
               <div class="dept-chips-wrap" id="deptChipsContainer"></div>
             </div>
 
+            <div class="card" id="settingsSubjectsCard" style="grid-column: 1 / -1;">
+              <div class="card-header wrap">
+                <div>
+                  <h2 class="card-title">Subjects by Department &amp; Semester</h2>
+                  <p class="card-subtitle">Add subjects department-wise and semester-wise — they appear immediately in <strong>Take Attendance</strong> &amp; <strong>Courses</strong></p>
+                </div>
+                <div class="toolbar-right">
+                  <select id="subFilterDept" class="select-control compact" aria-label="Filter subjects by department">
+                    <option value="all">All Departments</option>
+                  </select>
+                  <select id="subFilterSem" class="select-control compact" aria-label="Filter subjects by semester">
+                    <option value="all">All Semesters</option>
+                    <option value="Sem 1">Semester 1</option>
+                    <option value="Sem 2">Semester 2</option>
+                    <option value="Sem 3">Semester 3</option>
+                    <option value="Sem 4">Semester 4</option>
+                    <option value="Sem 5">Semester 5</option>
+                    <option value="Sem 6">Semester 6</option>
+                    <option value="Sem 7">Semester 7</option>
+                    <option value="Sem 8">Semester 8</option>
+                  </select>
+                </div>
+              </div>
+              <form id="settingsSubjectForm" class="subject-add-grid">
+                <div class="field">
+                  <label for="subDeptSelect">Department *</label>
+                  <select id="subDeptSelect" class="select-control" required></select>
+                </div>
+                <div class="field">
+                  <label for="subSemesterSelect">Semester *</label>
+                  <select id="subSemesterSelect" class="select-control" required>
+                    <option value="Sem 1">Semester 1</option>
+                    <option value="Sem 2">Semester 2</option>
+                    <option value="Sem 3">Semester 3</option>
+                    <option value="Sem 4">Semester 4</option>
+                    <option value="Sem 5" selected>Semester 5</option>
+                    <option value="Sem 6">Semester 6</option>
+                    <option value="Sem 7">Semester 7</option>
+                    <option value="Sem 8">Semester 8</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="subCodeInput">Subject Code</label>
+                  <input type="text" id="subCodeInput" class="input-control" placeholder="e.g., BCA-301 (optional)" />
+                </div>
+                <div class="field">
+                  <label for="subTitleInput">Subject Name *</label>
+                  <input type="text" id="subTitleInput" class="input-control" placeholder="e.g., Database Management" required />
+                </div>
+                <div class="field">
+                  <label for="subFacultyInput">Faculty Name</label>
+                  <input type="text" id="subFacultyInput" class="input-control" list="facultyOptions" placeholder="Optional" />
+                </div>
+                <div class="field field-end">
+                  <button type="submit" class="btn btn-primary btn-sm">+ Add Subject</button>
+                </div>
+              </form>
+              <div id="settingsSubjectsList" class="subjects-group-list"></div>
+            </div>
+
             <div class="card">
               <div class="card-header">
                 <div>

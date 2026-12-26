@@ -54,6 +54,8 @@
   let takeDeptFilter = 'all';
   let takeSemesterFilter = 'all';
   let coursesDeptFilter = 'all';
+  let subFilterDept = 'all';
+  let subFilterSem = 'all';
   let manageCourseId = state.activeCourseId || (state.courses[0] && state.courses[0].id) || null;
 
   function getAllDepartments() {
@@ -1731,6 +1733,81 @@
   }
 
   // ================= Settings View =================
+  function renderSettingsSubjects(canEditSettings, allDepts) {
+    const deptSel = $('#subDeptSelect');
+    const filterDeptSel = $('#subFilterDept');
+    const filterSemSel = $('#subFilterSem');
+    const listEl = $('#settingsSubjectsList');
+    if (!deptSel || !listEl) return;
+
+    const prevDept = deptSel.value;
+    deptSel.innerHTML = allDepts.length
+      ? allDepts.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')
+      : `<option value="">Add a department above first</option>`;
+    if (allDepts.includes(prevDept)) deptSel.value = prevDept;
+
+    if (filterDeptSel) {
+      filterDeptSel.innerHTML = `<option value="all">All Departments</option>` + allDepts.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+      filterDeptSel.value = allDepts.includes(subFilterDept) ? subFilterDept : 'all';
+      subFilterDept = filterDeptSel.value;
+    }
+    if (filterSemSel) filterSemSel.value = subFilterSem;
+
+    $$('#settingsSubjectForm input, #settingsSubjectForm select, #settingsSubjectForm button').forEach((el) => {
+      el.disabled = !canEditSettings || (el.type === 'submit' && !allDepts.length);
+    });
+
+    const filtered = state.courses.filter((c) => {
+      if (subFilterDept !== 'all' && (c.department || '') !== subFilterDept) return false;
+      if (subFilterSem !== 'all' && (c.semester || '') !== subFilterSem) return false;
+      return true;
+    });
+
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="muted-meta" style="padding:10px 2px;">No subjects added yet${subFilterDept !== 'all' || subFilterSem !== 'all' ? ' for this filter' : ''}. Add one above to see it in <strong>Take Attendance</strong>.</div>`;
+      return;
+    }
+
+    const grouped = {};
+    filtered.forEach((c) => {
+      const dept = c.department || 'Unassigned Department';
+      const sem = c.semester || 'No Semester';
+      if (!grouped[dept]) grouped[dept] = {};
+      if (!grouped[dept][sem]) grouped[dept][sem] = [];
+      grouped[dept][sem].push(c);
+    });
+
+    listEl.innerHTML = Object.keys(grouped)
+      .sort((a, b) => a.localeCompare(b))
+      .map((dept) => {
+        const sems = Object.keys(grouped[dept]).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        return `
+          <div class="subject-dept-group">
+            <div class="subject-dept-heading">${esc(dept)}</div>
+            ${sems
+              .map((sem) => `
+                <div class="subject-sem-row">
+                  <span class="subject-sem-label">${esc(sem)}</span>
+                  <div class="subject-sem-chips">
+                    ${grouped[dept][sem]
+                      .sort((a, b) => a.title.localeCompare(b.title))
+                      .map((c) => `
+                        <span class="dept-chip" title="${esc(c.facultyName ? 'Faculty: ' + c.facultyName : c.code)}">
+                          <span><strong>${esc(c.code)}</strong> · ${esc(c.title)}${c.facultyName ? ' <span class="muted-meta">(' + esc(c.facultyName) + ')</span>' : ''}</span>
+                          ${canEditSettings ? `<button type="button" class="dept-chip-del" data-remove-setting-subject="${esc(c.id)}" title="Remove subject">&times;</button>` : ''}
+                        </span>
+                      `)
+                      .join('')}
+                  </div>
+                </div>
+              `)
+              .join('')}
+          </div>
+        `;
+      })
+      .join('');
+  }
+
   function renderSettings() {
     $('#settingInstitution').value = state.settings.institution || '';
     $('#settingDepartment').value = state.settings.department || '';
@@ -1764,11 +1841,11 @@
     // Departments manager chips
     $$('#addDeptForm input, #addDeptForm button').forEach((el) => { el.disabled = !canEditSettings; });
     const deptWrap = $('#deptChipsContainer');
+    const allDeptsForSettings = getAllDepartments();
     if (deptWrap) {
-      const depts = getAllDepartments();
       const customSet = new Set(state.departments || []);
-      deptWrap.innerHTML = depts.length
-        ? depts
+      deptWrap.innerHTML = allDeptsForSettings.length
+        ? allDeptsForSettings
             .map(
               (d) => `
               <span class="dept-chip">
@@ -1780,6 +1857,9 @@
             .join('')
         : `<span class="muted-meta">No departments added yet.</span>`;
     }
+
+    // Department & Semester wise Subjects manager
+    renderSettingsSubjects(canEditSettings, allDeptsForSettings);
 
     // Data Backup & Management controls (read-only for non-admin in Cloud Mode)
     ['#importJsonInput', '#resetDemoBtn', '#clearAllDataBtn'].forEach((sel) => {
@@ -2301,6 +2381,99 @@
       syncDepartmentControls();
       renderSettings();
       toast(`Removed "${target}" from department list.`, 'info');
+    });
+
+    // Settings: Department & Semester wise Subjects
+    $('#subFilterDept')?.addEventListener('change', (e) => {
+      subFilterDept = e.target.value;
+      renderSettings();
+    });
+    $('#subFilterSem')?.addEventListener('change', (e) => {
+      subFilterSem = e.target.value;
+      renderSettings();
+    });
+    $('#settingsSubjectForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (isCloud() && !isAdmin()) { toast('Admin only.', 'error'); return; }
+      const department = $('#subDeptSelect').value.trim();
+      const semester = $('#subSemesterSelect').value.trim();
+      const title = $('#subTitleInput').value.trim();
+      const facultyName = $('#subFacultyInput').value.trim();
+      let code = $('#subCodeInput').value.trim().toUpperCase();
+      if (!department) { toast('Add a department first.', 'error'); return; }
+      if (!title) { toast('Enter a subject name.', 'error'); return; }
+      if (!code) {
+        const semNum = (semester.match(/\d+/) || [''])[0];
+        const prefix = title.replace(/[^A-Za-z0-9]+/g, '').slice(0, 4).toUpperCase() || 'SUB';
+        code = `${prefix}-${semNum ? semNum + '0' : ''}${state.courses.length + 1}`;
+      }
+      const dup = state.courses.some(
+        (c) => (c.department || '').toLowerCase() === department.toLowerCase() &&
+               (c.semester || '') === semester &&
+               c.title.toLowerCase() === title.toLowerCase()
+      );
+      if (dup) { toast('This subject already exists for that department and semester.', 'error'); return; }
+
+      const newCourse = {
+        id: 'c_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        code,
+        semester,
+        department,
+        facultyName,
+        facultyEmail: '',
+        title,
+        room: '',
+        schedule: '',
+        credits: 4,
+        threshold: state.settings.defaultThreshold || 75,
+        defaultSlot: 'Lecture 1 (09:00)',
+      };
+      if (isCloud()) {
+        try {
+          await backend.upsertCourse(newCourse, auth.user?.id);
+        } catch (err) {
+          toast(`Failed to add subject: ${err.message || err}`, 'error');
+          return;
+        }
+      }
+      state.courses.push(newCourse);
+      if (!state.studentsByCourse[newCourse.id]) state.studentsByCourse[newCourse.id] = [];
+      if (!state.courseEditorsByCourse[newCourse.id]) state.courseEditorsByCourse[newCourse.id] = [];
+      if (!state.activeCourseId) state.activeCourseId = newCourse.id;
+      saveState(state);
+      $('#subCodeInput').value = '';
+      $('#subTitleInput').value = '';
+      $('#subFacultyInput').value = '';
+      syncShellLabels();
+      renderSettings();
+      toast(`Added "${title}" (${semester}) under ${department}.`, 'success');
+    });
+    $('#settingsSubjectsList')?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-remove-setting-subject]');
+      if (!btn || (isCloud() && !isAdmin())) return;
+      const cid = btn.dataset.removeSettingSubject;
+      const target = getCourse(cid);
+      if (!target) return;
+      if (!confirm(`Remove subject "${target.code} — ${target.title}" (${target.semester || 'No Sem'}) and its attendance records?`)) return;
+      if (isCloud()) {
+        try {
+          await backend.deleteCourse(cid);
+        } catch (err) {
+          toast(`Failed to remove subject: ${err.message || err}`, 'error');
+          return;
+        }
+      }
+      state.courses = state.courses.filter((c) => c.id !== cid);
+      delete state.studentsByCourse[cid];
+      delete state.courseEditorsByCourse[cid];
+      state.sessions = state.sessions.filter((s) => s.courseId !== cid);
+      if (state.activeCourseId === cid) state.activeCourseId = state.courses[0]?.id || null;
+      if (manageCourseId === cid) manageCourseId = state.activeCourseId;
+      if (draft.courseId === cid) draft.courseId = state.activeCourseId;
+      saveState(state);
+      syncShellLabels();
+      renderSettings();
+      toast(`Removed subject "${target.title}".`, 'info');
     });
 
     // Take Attendance controls
