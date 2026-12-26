@@ -110,13 +110,17 @@
     return data;
   }
 
-  async function signUp(email, password, fullName) {
+  async function signUp(email, password, fullName, requestedRole = 'student') {
     const sb = requireClient();
+    const safeReq = requestedRole === 'faculty' ? 'faculty' : 'student';
     const { data, error } = await sb.auth.signUp({
       email: String(email).trim().toLowerCase(),
       password: String(password),
       options: {
-        data: { full_name: String(fullName || '').trim() },
+        data: {
+          full_name: String(fullName || '').trim(),
+          requested_role: safeReq,
+        },
       },
     });
     if (error) throw error;
@@ -150,7 +154,7 @@
 
     const { data: profile, error: profErr } = await sb
       .from('profiles')
-      .select('id, email, full_name, role, status')
+      .select('id, email, full_name, role, status, requested_role')
       .eq('id', user.id)
       .maybeSingle();
 
@@ -437,7 +441,7 @@
     const sb = requireClient();
     const { data, error } = await sb
       .from('profiles')
-      .select('id, email, full_name, role, status, created_at')
+      .select('id, email, full_name, role, status, requested_role, created_at')
       .order('created_at', { ascending: false });
     if (error) throw error;
     return data || [];

@@ -1061,17 +1061,45 @@
     </div>
   </div>
 
-  <!-- MODAL: Sign In / Sign Up (Cloud Mode) -->
+  <!-- MODAL: Separate Login Portals (Admin / Faculty / Student & CR) -->
   <div class="modal-overlay hidden" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="authModalTitle">Sign In to Easy Roll Cloud</h3>
+        <div>
+          <h3 id="authModalTitle">Student Login</h3>
+          <p class="muted-meta" id="authPortalSubtitle">View attendance &amp; submit GPS + selfie check-in (Class CRs sign in here too)</p>
+        </div>
         <button class="icon-btn modal-close" data-close="authModal" aria-label="Close">&times;</button>
       </div>
       <div class="modal-body form-stack">
+        <!-- 3 Separate Login Portal Selector -->
+        <div class="portal-picker" id="authPortalPicker" role="tablist" aria-label="Choose login portal">
+          <button type="button" class="portal-btn admin" data-portal="admin" role="tab">
+            <span class="portal-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </span>
+            <span class="portal-name">Admin</span>
+          </button>
+          <button type="button" class="portal-btn faculty" data-portal="faculty" role="tab">
+            <span class="portal-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+            </span>
+            <span class="portal-name">Faculty</span>
+          </button>
+          <button type="button" class="portal-btn student active" data-portal="student" role="tab">
+            <span class="portal-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            </span>
+            <span class="portal-name">Student / CR</span>
+          </button>
+        </div>
+
         <div class="segmented" id="authModeToggle" style="align-self:flex-start;">
           <button type="button" class="seg-btn active" data-auth-mode="signin">Sign In</button>
-          <button type="button" class="seg-btn" data-auth-mode="signup">Create Account</button>
+          <button type="button" class="seg-btn" data-auth-mode="signup" id="authSignupTabBtn">Create Account</button>
+        </div>
+        <div id="authAdminOnlyNote" class="session-status-banner new hidden">
+          <span><strong>Admin Portal:</strong> Restricted to the institution owner. Admin accounts cannot be self-registered.</span>
         </div>
         <div id="authUnconfiguredNotice" class="session-status-banner new hidden">
           <span>No Supabase project connected yet. Add your URL &amp; anon key in <strong>Settings → Cloud Database</strong> or <code>config.js</code>.</span>
@@ -1081,11 +1109,11 @@
         <form id="authForm" class="form-stack">
           <div class="field hidden" id="authNameField">
             <label for="authNameInput">Full Name</label>
-            <input type="text" id="authNameInput" class="input-control" placeholder="Dr. Ananya Kulkarni" />
+            <input type="text" id="authNameInput" class="input-control" placeholder="Enter your full name" />
           </div>
           <div class="field">
             <label for="authEmailInput">College Email</label>
-            <input type="email" id="authEmailInput" class="input-control" placeholder="faculty@college.edu" required />
+            <input type="email" id="authEmailInput" class="input-control" placeholder="student@college.edu" required />
           </div>
           <div class="field">
             <label for="authPasswordInput">Password</label>
@@ -1096,11 +1124,11 @@
           </div>
           <div class="form-actions">
             <button type="button" class="btn btn-secondary" data-close="authModal">Cancel</button>
-            <button type="submit" class="btn btn-primary" id="authSubmitBtn">Sign In</button>
+            <button type="submit" class="btn btn-primary" id="authSubmitBtn">Sign In as Student</button>
           </div>
         </form>
-        <p class="muted-meta" style="font-size:11.5px;">
-          New accounts start as <strong>Student (Read-Only)</strong>. Only an Admin can grant <strong>Faculty</strong> access, and Faculty assign <strong>Class CRs</strong> per course.
+        <p class="muted-meta" id="authPortalFootnote" style="font-size:11.5px;">
+          New Student &amp; Faculty signups require manual <strong>Admin approval</strong> before entering Easy Roll.
         </p>
       </div>
     </div>

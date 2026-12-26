@@ -98,8 +98,38 @@
     role: 'local', // 'local' | 'anon' | 'student' | 'faculty' | 'admin'
     status: 'approved', // 'pending' | 'approved' | 'rejected' | 'none'
     crCourseIds: [],
+    portal: 'student', // 'admin' | 'faculty' | 'student'
     mode: 'signin',
     syncing: false,
+  };
+
+  const PORTAL_META = {
+    admin: {
+      title: 'Admin Login',
+      subtitle: 'Institution owner portal — approvals, roles, settings & GPS geofence',
+      submitSignin: 'Sign In as Admin',
+      emailPlaceholder: 'owner@college.edu',
+      allowSignup: false,
+      footnote: 'Admin access is strictly restricted to accounts promoted by the institution owner.',
+    },
+    faculty: {
+      title: 'Faculty Login',
+      subtitle: 'Teachers portal — manage courses, rosters, attendance & assign Class CRs',
+      submitSignin: 'Sign In as Faculty',
+      submitSignup: 'Request Faculty Account',
+      emailPlaceholder: 'faculty@college.edu',
+      allowSignup: true,
+      footnote: 'New Faculty signups require manual Admin approval and role confirmation before entering.',
+    },
+    student: {
+      title: 'Student / CR Login',
+      subtitle: 'View attendance & submit GPS + selfie check-in (Class CRs sign in here too)',
+      submitSignin: 'Sign In as Student',
+      submitSignup: 'Create Student Account',
+      emailPlaceholder: 'student@college.edu',
+      allowSignup: true,
+      footnote: 'New Student signups require manual Admin approval. Assigned Class CRs automatically get CR edit access.',
+    },
   };
   let adminProfilesCache = [];
   let adminStatusFilter = 'all';
@@ -388,9 +418,15 @@
       banner.innerHTML = '';
     } else if (isCloud() && !auth.user) {
       banner.className = 'access-banner';
-      banner.innerHTML = `<span><strong>Cloud Database Connected:</strong> Sign in with your Faculty, Class CR, or Student account to load live attendance records.</span><button type="button" class="btn btn-primary btn-sm" id="bannerSignInBtn">Sign In</button>`;
-      const b = $('#bannerSignInBtn');
-      if (b) b.addEventListener('click', openAuthModal);
+      banner.innerHTML = `<span><strong>Cloud Database Connected:</strong> Choose your login portal to enter Easy Roll.</span>
+        <div class="banner-portal-btns">
+          <button type="button" class="btn btn-portal-admin btn-sm" data-open-portal="admin">Admin Login</button>
+          <button type="button" class="btn btn-portal-faculty btn-sm" data-open-portal="faculty">Faculty Login</button>
+          <button type="button" class="btn btn-portal-student btn-sm" data-open-portal="student">Student / CR Login</button>
+        </div>`;
+      banner.querySelectorAll('[data-open-portal]').forEach((btn) => {
+        btn.addEventListener('click', () => openAuthModal(btn.dataset.openPortal));
+      });
     } else if (isCloud() && !isFaculty() && !auth.crCourseIds.length) {
       banner.className = 'access-banner readonly';
       banner.innerHTML = `<span><strong>Read-Only Mode:</strong> You are signed in as a Student/Viewer. Only <strong>Faculty</strong> and assigned <strong>Class CRs</strong> can modify attendance.</span>`;
@@ -1746,21 +1782,48 @@
   }
 
   // ================= Cloud Auth, CR Management & Sync Helpers =================
-  function openAuthModal() {
+  function setAuthPortal(portal) {
+    const p = PORTAL_META[portal] ? portal : 'student';
+    auth.portal = p;
+    const meta = PORTAL_META[p];
+
+    $$('#authPortalPicker .portal-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.portal === p);
+    });
+    $('#authModalTitle').textContent = meta.title;
+    $('#authPortalSubtitle').textContent = meta.subtitle;
+    $('#authEmailInput').placeholder = meta.emailPlaceholder;
+    $('#authPortalFootnote').textContent = meta.footnote;
+    $('#authAdminOnlyNote')?.classList.toggle('hidden', p !== 'admin');
+    $('#authSignupTabBtn')?.classList.toggle('hidden', !meta.allowSignup);
+    $('#authErrorBox').classList.add('hidden');
+    $('#authSuccessBox').classList.add('hidden');
+
+    if (!meta.allowSignup && auth.mode === 'signup') {
+      setAuthMode('signin');
+    } else {
+      setAuthMode(auth.mode);
+    }
+  }
+
+  function openAuthModal(portal = 'student') {
     $('#authErrorBox').classList.add('hidden');
     $('#authSuccessBox').classList.add('hidden');
     $('#authUnconfiguredNotice').classList.toggle('hidden', isCloud());
-    setAuthMode('signin');
+    auth.mode = 'signin';
+    setAuthPortal(typeof portal === 'string' ? portal : 'student');
     $('#authModal').classList.remove('hidden');
   }
 
   function setAuthMode(mode) {
-    auth.mode = mode;
-    $$('#authModeToggle .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.authMode === mode));
-    $('#authNameField').classList.toggle('hidden', mode !== 'signup');
-    $('#forgotPwdRow')?.classList.toggle('hidden', mode !== 'signin');
-    $('#authSubmitBtn').textContent = mode === 'signup' ? 'Create Account' : 'Sign In';
-    $('#authModalTitle').textContent = mode === 'signup' ? 'Create Easy Roll Account' : 'Sign In to Easy Roll Cloud';
+    const meta = PORTAL_META[auth.portal] || PORTAL_META.student;
+    const safeMode = mode === 'signup' && meta.allowSignup ? 'signup' : 'signin';
+    auth.mode = safeMode;
+    $$('#authModeToggle .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.authMode === safeMode));
+    $('#authNameField').classList.toggle('hidden', safeMode !== 'signup');
+    $('#forgotPwdRow')?.classList.toggle('hidden', safeMode !== 'signin');
+    $('#authSubmitBtn').textContent = safeMode === 'signup' ? meta.submitSignup : meta.submitSignin;
+    $('#authModalTitle').textContent = safeMode === 'signup' ? `Create ${auth.portal === 'faculty' ? 'Faculty' : 'Student'} Account` : meta.title;
   }
 
   function isEmailAssignedAsAnyCr(email) {
@@ -1893,9 +1956,12 @@
             : isCrAny
               ? `<span class="inline-role-badge cr">CR</span>`
               : `<span class="inline-role-badge student">Student</span>`;
+        const reqHint = p.role === 'student' && p.requested_role === 'faculty'
+          ? `<span class="req-role-hint">Requested: Faculty</span>`
+          : '';
         return `
           <tr>
-            <td><strong>${esc(p.full_name || '—')}</strong>${userBadge}</td>
+            <td><strong>${esc(p.full_name || '—')}</strong>${userBadge}${reqHint}</td>
             <td>${esc(p.email)}</td>
             <td>${stBadge}</td>
             <td>
@@ -3020,6 +3086,10 @@
 
     $('#cloudSyncBtn').addEventListener('click', () => syncFromCloud(true));
 
+    $$('#authPortalPicker .portal-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setAuthPortal(btn.dataset.portal));
+    });
+
     $$('#authModeToggle .seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => setAuthMode(btn.dataset.authMode));
     });
@@ -3042,17 +3112,43 @@
 
       try {
         if (auth.mode === 'signup') {
-          const res = await backend.signUp(email, password, fullName);
+          if (auth.portal === 'admin') {
+            throw new Error('Admin accounts cannot be self-registered.');
+          }
+          const reqRole = auth.portal === 'faculty' ? 'faculty' : 'student';
+          const res = await backend.signUp(email, password, fullName, reqRole);
           if (res.session) {
             auth.user = res.user;
             $('#authModal').classList.add('hidden');
             await syncFromCloud(true);
           } else {
-            okBox.textContent = 'Account created! Check your email to confirm, then sign in.';
+            okBox.textContent = `${reqRole === 'faculty' ? 'Faculty' : 'Student'} account created! Confirm your email, then wait for Admin approval.`;
             okBox.classList.remove('hidden');
           }
         } else {
           const res = await backend.signIn(email, password);
+          const access = await backend.loadUserAccess(res.user);
+          const actualRole = access.role || 'student';
+
+          // Enforce separate login portal matching
+          if (auth.portal === 'admin' && actualRole !== 'admin') {
+            await backend.signOut();
+            throw new Error('This account is not an Admin account. Please use Faculty Login or Student / CR Login.');
+          }
+          const isPendingFaculty = access.status !== 'approved' && access.profile?.requested_role === 'faculty';
+          if (auth.portal === 'faculty' && actualRole !== 'faculty' && actualRole !== 'admin' && !isPendingFaculty) {
+            await backend.signOut();
+            throw new Error('This account is registered as a Student (Class CRs also sign in under Student / CR Login).');
+          }
+          if (auth.portal === 'student' && actualRole === 'admin') {
+            await backend.signOut();
+            throw new Error('This is an Admin account. Please use the Admin Login portal.');
+          }
+          if (auth.portal === 'student' && actualRole === 'faculty') {
+            await backend.signOut();
+            throw new Error('This is a Faculty account. Please use the Faculty Login portal.');
+          }
+
           auth.user = res.user;
           $('#authModal').classList.add('hidden');
           await syncFromCloud(true);

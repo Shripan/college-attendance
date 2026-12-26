@@ -2380,3 +2380,95 @@ kbd {
   gap: 4px;
   flex-wrap: nowrap;
 }
+
+/* ================= Separate Login Portals (Admin / Faculty / Student) ================= */
+.portal-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.portal-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 8px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.portal-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.portal-btn .portal-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+  transition: all 0.14s ease;
+}
+.portal-btn.admin.active {
+  border-color: var(--absent);
+  background: var(--absent-bg);
+  color: var(--absent);
+}
+.portal-btn.admin.active .portal-icon {
+  background: var(--absent);
+  color: #fff;
+}
+.portal-btn.faculty.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.portal-btn.faculty.active .portal-icon {
+  background: var(--accent);
+  color: #fff;
+}
+.portal-btn.student.active {
+  border-color: var(--excused);
+  background: var(--excused-bg);
+  color: var(--excused);
+}
+.portal-btn.student.active .portal-icon {
+  background: var(--excused);
+  color: #fff;
+}
+.banner-portal-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.btn-portal-admin {
+  background: var(--absent);
+  color: #fff;
+}
+.btn-portal-admin:hover { filter: brightness(0.92); }
+.btn-portal-faculty {
+  background: var(--accent);
+  color: #fff;
+}
+.btn-portal-faculty:hover { background: var(--accent-hover); }
+.btn-portal-student {
+  background: var(--excused);
+  color: #fff;
+}
+.btn-portal-student:hover { filter: brightness(0.92); }
+.req-role-hint {
+  display: block;
+  font-size: 11px;
+  color: var(--late);
+  font-weight: 600;
+  margin-top: 2px;
+}
