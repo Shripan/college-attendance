@@ -352,8 +352,10 @@
     const instName = state.settings.institution || 'Faculty Portal';
     instEl.textContent = instName;
     instEl.title = instName;
-    $('#sidebarTerm').textContent = state.settings.term || 'Current Term';
-    $('#sidebarDept').textContent = state.settings.department || '';
+    const sidebarTermEl = $('#sidebarTerm');
+    if (sidebarTermEl) sidebarTermEl.textContent = state.settings.term || 'Current Term';
+    const sidebarDeptEl = $('#sidebarDept');
+    if (sidebarDeptEl) sidebarDeptEl.textContent = state.settings.department || '';
     $('#demoDataNote').classList.toggle('hidden', isCloud() || !state.isDemo);
 
     // Cloud & Auth UI in sidebar & topbar
