@@ -4,7 +4,7 @@
    never caches Supabase API calls or non-GET requests.
    ========================================================== */
 
-const CACHE_NAME = 'easyroll-pwa-v21';
+const CACHE_NAME = 'easyroll-pwa-v22';
 const APP_SHELL = [
   './',
   './index.html',

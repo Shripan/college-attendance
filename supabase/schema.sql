@@ -192,6 +192,22 @@ create table if not exists public.daily_attendance (
 );
 create index if not exists idx_daily_attendance_date on public.daily_attendance (date, department, semester);
 
+-- 6c. Master Department-wise Student Directory (Admin-managed in Settings)
+create table if not exists public.student_directory (
+  id text primary key,
+  department text not null default '',
+  semester text not null default '',
+  roll text not null,
+  name text not null,
+  gender text not null default '',
+  caste text not null default '',
+  email text not null default '',
+  created_by uuid references auth.users (id) on delete set null,
+  created_at timestamptz not null default now(),
+  unique (department, roll)
+);
+create index if not exists idx_student_directory_dept_sem on public.student_directory (department, semester);
+
 -- 7. Live GPS + Camera Check-In Windows (created by Faculty or Class CR)
 create table if not exists public.checkin_sessions (
   id text primary key,
@@ -322,6 +338,7 @@ alter table public.profiles enable row level security;
 alter table public.app_settings enable row level security;
 alter table public.departments enable row level security;
 alter table public.daily_attendance enable row level security;
+alter table public.student_directory enable row level security;
 alter table public.courses enable row level security;
 alter table public.students enable row level security;
 alter table public.course_editors enable row level security;
@@ -433,6 +450,28 @@ drop policy if exists "daily_attendance_delete_faculty" on public.daily_attendan
 create policy "daily_attendance_delete_faculty" on public.daily_attendance
   for delete to authenticated
   using (public.is_faculty());
+
+-- STUDENT DIRECTORY (Admin-managed in Settings)
+drop policy if exists "student_directory_select_auth" on public.student_directory;
+create policy "student_directory_select_auth" on public.student_directory
+  for select to authenticated
+  using (public.is_approved());
+
+drop policy if exists "student_directory_insert_admin" on public.student_directory;
+create policy "student_directory_insert_admin" on public.student_directory
+  for insert to authenticated
+  with check (public.is_admin());
+
+drop policy if exists "student_directory_update_admin" on public.student_directory;
+create policy "student_directory_update_admin" on public.student_directory
+  for update to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+drop policy if exists "student_directory_delete_admin" on public.student_directory;
+create policy "student_directory_delete_admin" on public.student_directory
+  for delete to authenticated
+  using (public.is_admin());
 
 -- COURSES (authenticated read, faculty/admin write)
 drop policy if exists "courses_select_auth" on public.courses;

@@ -34,6 +34,7 @@
   if (!Array.isArray(state.checkinSessions)) state.checkinSessions = [];
   if (!Array.isArray(state.checkinSubmissions)) state.checkinSubmissions = [];
   if (!Array.isArray(state.dailyAttendance)) state.dailyAttendance = [];
+  if (!Array.isArray(state.studentDirectory)) state.studentDirectory = [];
 
   // Runtime state for GPS + Live Camera Check-In Verification
   let verifyTab = 'desk';
@@ -61,6 +62,9 @@
   let coursesDeptFilter = 'all';
   let subFilterDept = 'all';
   let subFilterSem = 'all';
+  let dirFilterDept = 'all';
+  let dirFilterSem = 'all';
+  let dirSearch = '';
   let aiDeptFilter = 'all';
   let aiAuditDate = getTodayISO();
   let aiLastGpsProofs = [];
@@ -890,6 +894,24 @@
 
   function getDailyPoolRoster(dept, sem) {
     const map = new Map();
+    // 1. Include Admin's Master Student Directory (department-wise) first
+    (state.studentDirectory || []).forEach((st) => {
+      if (dept && dept !== 'all' && (st.department || '') !== dept) return;
+      if (sem && sem !== 'all' && (st.semester || '') !== sem) return;
+      const key = normalizeRollKey(st.roll, st.name);
+      if (!key || map.has(key)) return;
+      map.set(key, {
+        id: key,
+        roll: st.roll,
+        name: st.name,
+        email: st.email || '',
+        year: st.semester || '',
+        department: st.department || '',
+        gender: st.gender || '',
+        caste: st.caste || '',
+      });
+    });
+    // 2. Also include enrolled students from matching subjects
     const matchingCourses = state.courses.filter((c) => {
       if (dept && dept !== 'all' && (c.department || '') !== dept) return false;
       if (sem && sem !== 'all' && (c.semester || '') !== sem) return false;
@@ -2400,6 +2422,64 @@
   }
 
   // ================= Settings View =================
+  function renderSettingsStudents(canEditSettings, allDepts) {
+    const deptSel = $('#dirDeptSelect');
+    const filterDeptSel = $('#dirFilterDept');
+    const filterSemSel = $('#dirFilterSem');
+    const tbody = $('#settingsStudentsBody');
+    const countBadge = $('#dirCountBadge');
+    if (!deptSel || !tbody) return;
+
+    const prevDept = deptSel.value;
+    deptSel.innerHTML = allDepts.length
+      ? allDepts.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')
+      : `<option value="">Add a department above first</option>`;
+    if (allDepts.includes(prevDept)) deptSel.value = prevDept;
+
+    if (filterDeptSel) {
+      filterDeptSel.innerHTML = `<option value="all">All Departments</option>` + allDepts.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+      filterDeptSel.value = allDepts.includes(dirFilterDept) ? dirFilterDept : 'all';
+      dirFilterDept = filterDeptSel.value;
+    }
+    if (filterSemSel) filterSemSel.value = dirFilterSem;
+
+    $$('#settingsStudentForm input, #settingsStudentForm select, #settingsStudentForm button').forEach((el) => {
+      el.disabled = !canEditSettings || (el.type === 'submit' && !allDepts.length);
+    });
+
+    const q = dirSearch.trim().toLowerCase();
+    const filtered = (state.studentDirectory || [])
+      .filter((st) => {
+        if (dirFilterDept !== 'all' && (st.department || '') !== dirFilterDept) return false;
+        if (dirFilterSem !== 'all' && (st.semester || '') !== dirFilterSem) return false;
+        if (q && !(st.roll || '').toLowerCase().includes(q) && !(st.name || '').toLowerCase().includes(q)) return false;
+        return true;
+      })
+      .sort((a, b) => (a.department || '').localeCompare(b.department || '') || a.roll.localeCompare(b.roll, undefined, { numeric: true }));
+
+    if (countBadge) countBadge.textContent = `${filtered.length} student${filtered.length === 1 ? '' : 's'}`;
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="7" class="muted-meta" style="text-align:center;padding:18px;">No students added to the directory yet${dirFilterDept !== 'all' || dirFilterSem !== 'all' || q ? ' for this filter' : ''}.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered
+      .map((st) => `
+        <tr>
+          <td><strong>${esc(st.roll)}</strong></td>
+          <td>${esc(st.name)}</td>
+          <td>${esc(st.department || '—')}</td>
+          <td>${esc(st.semester || '—')}</td>
+          <td>${esc(st.gender || '—')}</td>
+          <td><span class="badge badge-neutral">${esc(st.caste || '—')}</span></td>
+          <td class="text-right">
+            ${canEditSettings ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--absent)" data-remove-dir-student="${esc(st.id)}">Remove</button>` : '<span class="muted-meta">Read-only</span>'}
+          </td>
+        </tr>
+      `)
+      .join('');
+  }
+
   function renderSettingsSubjects(canEditSettings, allDepts) {
     const deptSel = $('#subDeptSelect');
     const filterDeptSel = $('#subFilterDept');
@@ -2527,6 +2607,9 @@
 
     // Department & Semester wise Subjects manager
     renderSettingsSubjects(canEditSettings, allDeptsForSettings);
+
+    // Master Department-wise Student Directory (Admin-managed)
+    renderSettingsStudents(canEditSettings, allDeptsForSettings);
 
     // Data Backup & Management controls (read-only for non-admin in Cloud Mode)
     ['#importJsonInput', '#resetDemoBtn', '#clearAllDataBtn'].forEach((sel) => {
@@ -2883,6 +2966,7 @@
       state.courseEditorsByCourse = remote.courseEditorsByCourse;
       state.sessions = remote.sessions;
       state.dailyAttendance = Array.isArray(remote.dailyAttendance) ? remote.dailyAttendance : [];
+      state.studentDirectory = Array.isArray(remote.studentDirectory) ? remote.studentDirectory : [];
       if (!state.activeCourseId || !getCourse(state.activeCourseId)) {
         state.activeCourseId = state.courses[0]?.id || null;
       }
@@ -3147,6 +3231,87 @@
       syncShellLabels();
       renderSettings();
       toast(`Removed subject "${target.title}".`, 'info');
+    });
+
+    // Settings: Master Department-wise Student Directory (Admin-only)
+    $('#dirFilterDept')?.addEventListener('change', (e) => {
+      dirFilterDept = e.target.value;
+      renderSettings();
+    });
+    $('#dirFilterSem')?.addEventListener('change', (e) => {
+      dirFilterSem = e.target.value;
+      renderSettings();
+    });
+    $('#dirSearchInput')?.addEventListener('input', (e) => {
+      dirSearch = e.target.value;
+      renderSettings();
+    });
+    $('#settingsStudentForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (isCloud() && !isAdmin()) { toast('Only Admin can add students in Settings.', 'error'); return; }
+      const department = $('#dirDeptSelect').value.trim();
+      const semester = $('#dirSemSelect').value.trim();
+      const roll = $('#dirRollInput').value.trim().toUpperCase();
+      const name = $('#dirNameInput').value.trim();
+      const gender = $('#dirGenderSelect').value.trim();
+      const caste = $('#dirCasteSelect').value.trim();
+      if (!department) { toast('Add a department first.', 'error'); return; }
+      if (!roll || !name || !gender || !caste) { toast('Fill in Roll No., Name, Gender, and Caste.', 'error'); return; }
+
+      if (!Array.isArray(state.studentDirectory)) state.studentDirectory = [];
+      const dup = state.studentDirectory.some(
+        (s) => (s.department || '').toLowerCase() === department.toLowerCase() &&
+               (s.roll || '').toLowerCase() === roll.toLowerCase()
+      );
+      if (dup) { toast(`Roll No. ${roll} already exists in ${department}.`, 'error'); return; }
+
+      const newStudent = {
+        id: 'dir_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        department,
+        semester,
+        roll,
+        name,
+        gender,
+        caste,
+        email: '',
+      };
+      if (isCloud()) {
+        try {
+          await backend.upsertDirectoryStudent(newStudent, auth.user?.id);
+        } catch (err) {
+          toast(`Failed to add student: ${err.message || err}`, 'error');
+          return;
+        }
+      }
+      state.studentDirectory.push(newStudent);
+      saveState(state);
+      $('#dirRollInput').value = '';
+      $('#dirNameInput').value = '';
+      $('#dirGenderSelect').value = '';
+      $('#dirCasteSelect').value = '';
+      renderSettings();
+      if (takeMode === 'main') renderTakeAttendance();
+      toast(`Added ${roll} — ${name} to ${department}.`, 'success');
+    });
+    $('#settingsStudentsBody')?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-remove-dir-student]');
+      if (!btn || (isCloud() && !isAdmin())) return;
+      const id = btn.dataset.removeDirStudent;
+      const target = (state.studentDirectory || []).find((s) => s.id === id);
+      if (!target || !confirm(`Remove student "${target.roll} — ${target.name}" from ${target.department}?`)) return;
+      if (isCloud()) {
+        try {
+          await backend.deleteDirectoryStudent(id);
+        } catch (err) {
+          toast(`Failed to remove student: ${err.message || err}`, 'error');
+          return;
+        }
+      }
+      state.studentDirectory = state.studentDirectory.filter((s) => s.id !== id);
+      saveState(state);
+      renderSettings();
+      if (takeMode === 'main') renderTakeAttendance();
+      toast(`Removed ${target.roll} from Student Directory.`, 'info');
     });
 
     // Google AI Oversight controls

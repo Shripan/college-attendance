@@ -1814,6 +1814,19 @@ kbd {
 @media (max-width: 680px) {
   .ai-ask-row { flex-direction: column; }
 }
+.dir-add-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.85fr) minmax(0, 0.85fr) minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 0.85fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 16px;
+}
+@media (max-width: 1320px) {
+  .dir-add-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .dir-add-grid { grid-template-columns: 1fr; }
+}
 .settings-grid {
   display: grid;
   grid-template-columns: 1.2fr 1fr;

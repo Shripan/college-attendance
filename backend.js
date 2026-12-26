@@ -190,7 +190,7 @@
 
   async function fetchAllData() {
     const sb = requireClient();
-    const [settingsRes, deptsRes, coursesRes, studentsRes, sessionsRes, editorsRes, dailyRes] = await Promise.all([
+    const [settingsRes, deptsRes, coursesRes, studentsRes, sessionsRes, editorsRes, dailyRes, dirRes] = await Promise.all([
       sb.from('app_settings').select('*').eq('id', 1).maybeSingle(),
       sb.from('departments').select('name').order('name', { ascending: true }),
       sb.from('courses').select('*').order('code', { ascending: true }),
@@ -198,6 +198,7 @@
       sb.from('sessions').select('*').order('date', { ascending: true }),
       sb.from('course_editors').select('id, course_id, user_id, cr_name, department, semester, email, role').order('created_at', { ascending: true }),
       sb.from('daily_attendance').select('*').order('date', { ascending: true }),
+      sb.from('student_directory').select('*').order('roll', { ascending: true }),
     ]);
 
     if (settingsRes.error) throw settingsRes.error;
@@ -207,6 +208,7 @@
     if (sessionsRes.error) throw sessionsRes.error;
     if (editorsRes.error) throw editorsRes.error;
     if (dailyRes.error && dailyRes.error.code !== '42P01') throw dailyRes.error;
+    if (dirRes.error && dirRes.error.code !== '42P01') throw dirRes.error;
 
     const departments = (deptsRes.data || []).map((d) => d.name);
 
@@ -297,7 +299,18 @@
       updatedAt: d.updated_at,
     }));
 
-    return { settings, departments, courses, studentsByCourse, courseEditorsByCourse, sessions, dailyAttendance };
+    const studentDirectory = (dirRes.data || []).map((st) => ({
+      id: st.id,
+      department: st.department || '',
+      semester: st.semester || '',
+      roll: st.roll,
+      name: st.name,
+      gender: st.gender || '',
+      caste: st.caste || '',
+      email: st.email || '',
+    }));
+
+    return { settings, departments, courses, studentsByCourse, courseEditorsByCourse, sessions, dailyAttendance, studentDirectory };
   }
 
   // ---------------- Mutations ----------------
@@ -438,6 +451,32 @@
   async function deleteDailyAttendance(entryId) {
     const sb = requireClient();
     const { error } = await sb.from('daily_attendance').delete().eq('id', entryId);
+    if (error) throw error;
+  }
+
+  // ---------------- Master Student Directory (Admin-only in Settings) ----------------
+  async function upsertDirectoryStudent(student, userId) {
+    const sb = requireClient();
+    const { error } = await sb.from('student_directory').upsert(
+      {
+        id: student.id,
+        department: student.department || '',
+        semester: student.semester || '',
+        roll: student.roll,
+        name: student.name,
+        gender: student.gender || '',
+        caste: student.caste || '',
+        email: student.email || '',
+        created_by: userId || null,
+      },
+      { onConflict: 'department,roll' }
+    );
+    if (error) throw error;
+  }
+
+  async function deleteDirectoryStudent(studentId) {
+    const sb = requireClient();
+    const { error } = await sb.from('student_directory').delete().eq('id', studentId);
     if (error) throw error;
   }
 
@@ -808,6 +847,8 @@
     deleteSession,
     upsertDailyAttendance,
     deleteDailyAttendance,
+    upsertDirectoryStudent,
+    deleteDirectoryStudent,
     addCourseEditor,
     removeCourseEditor,
     listProfiles,

@@ -1092,6 +1092,102 @@
               <div id="settingsSubjectsList" class="subjects-group-list"></div>
             </div>
 
+            <div class="card" id="settingsStudentsCard" style="grid-column: 1 / -1;">
+              <div class="card-header wrap">
+                <div>
+                  <h2 class="card-title">Student Directory (Department-Wise) <span class="badge badge-neutral" id="dirCountBadge">0 students</span></h2>
+                  <p class="card-subtitle">Admin can add students manually by department with Roll No., Name, Gender &amp; Caste — automatically available in <strong>Main Attendance (Day)</strong></p>
+                </div>
+                <div class="toolbar-right">
+                  <div class="search-box" style="min-width:190px;">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                    <input type="search" id="dirSearchInput" placeholder="Search roll or name..." />
+                  </div>
+                  <select id="dirFilterDept" class="select-control compact" aria-label="Filter student directory by department">
+                    <option value="all">All Departments</option>
+                  </select>
+                  <select id="dirFilterSem" class="select-control compact" aria-label="Filter student directory by semester">
+                    <option value="all">All Semesters</option>
+                    <option value="Sem 1">Semester 1</option>
+                    <option value="Sem 2">Semester 2</option>
+                    <option value="Sem 3">Semester 3</option>
+                    <option value="Sem 4">Semester 4</option>
+                    <option value="Sem 5">Semester 5</option>
+                    <option value="Sem 6">Semester 6</option>
+                    <option value="Sem 7">Semester 7</option>
+                    <option value="Sem 8">Semester 8</option>
+                  </select>
+                </div>
+              </div>
+              <form id="settingsStudentForm" class="dir-add-grid">
+                <div class="field">
+                  <label for="dirDeptSelect">Department *</label>
+                  <select id="dirDeptSelect" class="select-control" required></select>
+                </div>
+                <div class="field">
+                  <label for="dirSemSelect">Semester *</label>
+                  <select id="dirSemSelect" class="select-control" required>
+                    <option value="Sem 1">Semester 1</option>
+                    <option value="Sem 2">Semester 2</option>
+                    <option value="Sem 3">Semester 3</option>
+                    <option value="Sem 4">Semester 4</option>
+                    <option value="Sem 5" selected>Semester 5</option>
+                    <option value="Sem 6">Semester 6</option>
+                    <option value="Sem 7">Semester 7</option>
+                    <option value="Sem 8">Semester 8</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="dirRollInput">Roll No. *</label>
+                  <input type="text" id="dirRollInput" class="input-control" placeholder="e.g., BCA26001" required />
+                </div>
+                <div class="field">
+                  <label for="dirNameInput">Full Name *</label>
+                  <input type="text" id="dirNameInput" class="input-control" placeholder="Student full name" required />
+                </div>
+                <div class="field">
+                  <label for="dirGenderSelect">Gender *</label>
+                  <select id="dirGenderSelect" class="select-control" required>
+                    <option value="">Select gender</option>
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="dirCasteSelect">Caste / Category *</label>
+                  <select id="dirCasteSelect" class="select-control" required>
+                    <option value="">Select category</option>
+                    <option value="General">General</option>
+                    <option value="OBC">OBC</option>
+                    <option value="SC">SC</option>
+                    <option value="ST">ST</option>
+                    <option value="EWS">EWS</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <div class="field field-end">
+                  <button type="submit" class="btn btn-primary btn-sm">+ Add Student</button>
+                </div>
+              </form>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Roll No.</th>
+                      <th>Student Name</th>
+                      <th>Department</th>
+                      <th>Semester</th>
+                      <th>Gender</th>
+                      <th>Caste / Category</th>
+                      <th class="text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="settingsStudentsBody"></tbody>
+                </table>
+              </div>
+            </div>
+
             <div class="card">
               <div class="card-header">
                 <div>
