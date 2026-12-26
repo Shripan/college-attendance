@@ -17,7 +17,6 @@
   };
 
   const DEFAULT_DEPARTMENTS = [
-    'Computer Science & Engineering',
     'Information Technology',
     'Electronics & Communication',
     'Electrical Engineering',

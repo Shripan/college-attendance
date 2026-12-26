@@ -84,7 +84,7 @@ alter table public.app_settings add column if not exists campus_lng double preci
 alter table public.app_settings add column if not exists campus_radius_m int not null default 200;
 
 insert into public.app_settings (id, institution, department, term, instructor)
-values (1, 'National Institute of Electronics and Information Technology', 'Computer Science & Engineering', 'Fall 2026', 'Faculty')
+values (1, 'National Institute of Electronics and Information Technology', '', 'Fall 2026', 'Faculty')
 on conflict (id) do nothing;
 
 -- 2b. College Departments (shared across Courses, Take Attendance, Faculty & CRs)
@@ -95,7 +95,6 @@ create table if not exists public.departments (
 );
 
 insert into public.departments (name) values
-  ('Computer Science & Engineering'),
   ('Information Technology'),
   ('Electronics & Communication'),
   ('Electrical Engineering'),
