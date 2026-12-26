@@ -819,6 +819,7 @@
                     <tr>
                       <th>Name</th>
                       <th>Email</th>
+                      <th>Dept / Sem / Subject</th>
                       <th>Approval</th>
                       <th>Role</th>
                       <th class="text-right">Action</th>
@@ -1138,8 +1139,46 @@
         <div id="authSuccessBox" class="auth-success hidden"></div>
         <form id="authForm" class="form-stack">
           <div class="field hidden" id="authNameField">
-            <label for="authNameInput">Full Name</label>
+            <label for="authNameInput">Full Name *</label>
             <input type="text" id="authNameInput" class="input-control" placeholder="Enter your full name" />
+          </div>
+          <!-- Signup Extra Details (Department + Semester / Subject / Roll No) -->
+          <div class="form-stack hidden" id="authSignupDetailsWrap">
+            <div class="field">
+              <label for="authDeptInput">Department *</label>
+              <input type="text" id="authDeptInput" class="input-control" list="departmentOptions" placeholder="e.g., Computer Science &amp; Engineering" />
+            </div>
+            <!-- Faculty-only fields -->
+            <div class="form-row-2 hidden" id="authFacultyFields">
+              <div class="field">
+                <label for="authSubjectInput">Subject(s) Taught *</label>
+                <input type="text" id="authSubjectInput" class="input-control" placeholder="e.g., Data Structures, DBMS" />
+              </div>
+              <div class="field">
+                <label for="authFacSemInput">Semester(s) Taught</label>
+                <input type="text" id="authFacSemInput" class="input-control" list="semesterOptions" placeholder="e.g., Sem 3, Sem 5" />
+              </div>
+            </div>
+            <!-- Student / CR-only fields -->
+            <div class="form-row-2 hidden" id="authStudentFields">
+              <div class="field">
+                <label for="authStuSemInput">Semester *</label>
+                <select id="authStuSemInput" class="select-control">
+                  <option value="Sem 1">Semester 1</option>
+                  <option value="Sem 2">Semester 2</option>
+                  <option value="Sem 3">Semester 3</option>
+                  <option value="Sem 4">Semester 4</option>
+                  <option value="Sem 5" selected>Semester 5</option>
+                  <option value="Sem 6">Semester 6</option>
+                  <option value="Sem 7">Semester 7</option>
+                  <option value="Sem 8">Semester 8</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="authRollInput">Roll Number / ID</label>
+                <input type="text" id="authRollInput" class="input-control" placeholder="e.g., CS26001" />
+              </div>
+            </div>
           </div>
           <div class="field">
             <label for="authEmailInput">Personal Gmail (@gmail.com)</label>

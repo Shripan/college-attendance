@@ -428,14 +428,23 @@
       banner.innerHTML = '';
     } else if (isCloud() && !auth.user) {
       banner.className = 'access-banner';
-      banner.innerHTML = `<span><strong>Cloud Database Connected:</strong> Choose your login portal to enter Easy Roll.</span>
-        <div class="banner-portal-btns">
-          <button type="button" class="btn btn-portal-admin btn-sm" data-open-portal="admin">Admin Login</button>
-          <button type="button" class="btn btn-portal-faculty btn-sm" data-open-portal="faculty">Faculty Login</button>
-          <button type="button" class="btn btn-portal-student btn-sm" data-open-portal="student">Student / CR Login</button>
-        </div>`;
+      banner.innerHTML = `<div style="display:flex;flex-direction:column;gap:8px;width:100%;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <span><strong>Cloud Database Connected:</strong> Sign in to your portal or create a new account.</span>
+          <div class="banner-portal-btns">
+            <button type="button" class="btn btn-portal-admin btn-sm" data-open-portal="admin" data-open-mode="signin">Admin Login</button>
+            <button type="button" class="btn btn-portal-faculty btn-sm" data-open-portal="faculty" data-open-mode="signin">Faculty Login</button>
+            <button type="button" class="btn btn-portal-student btn-sm" data-open-portal="student" data-open-mode="signin">Student / CR Login</button>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding-top:6px;border-top:1px solid var(--border-subtle);">
+          <span class="muted-meta" style="margin-right:auto;font-size:12px;">New to Easy Roll?</span>
+          <button type="button" class="btn btn-secondary btn-sm" data-open-portal="faculty" data-open-mode="signup">Sign Up as Faculty</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-open-portal="student" data-open-mode="signup">Sign Up as Student / CR</button>
+        </div>
+      </div>`;
       banner.querySelectorAll('[data-open-portal]').forEach((btn) => {
-        btn.addEventListener('click', () => openAuthModal(btn.dataset.openPortal));
+        btn.addEventListener('click', () => openAuthModal(btn.dataset.openPortal, btn.dataset.openMode || 'signin'));
       });
     } else if (isCloud() && !isFaculty() && !auth.crCourseIds.length) {
       banner.className = 'access-banner readonly';
@@ -1831,11 +1840,11 @@
     }
   }
 
-  function openAuthModal(portal = 'student') {
+  function openAuthModal(portal = 'student', mode = 'signin') {
     $('#authErrorBox').classList.add('hidden');
     $('#authSuccessBox').classList.add('hidden');
     $('#authUnconfiguredNotice').classList.toggle('hidden', isCloud());
-    auth.mode = 'signin';
+    auth.mode = mode === 'signup' ? 'signup' : 'signin';
     setAuthPortal(typeof portal === 'string' ? portal : 'student');
     $('#authModal').classList.remove('hidden');
   }
@@ -1844,18 +1853,31 @@
     const meta = PORTAL_META[auth.portal] || PORTAL_META.student;
     const safeMode = mode === 'signup' && meta.allowSignup ? 'signup' : 'signin';
     auth.mode = safeMode;
+    const isSignup = safeMode === 'signup';
     $$('#authModeToggle .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.authMode === safeMode));
-    $('#authNameField').classList.toggle('hidden', safeMode !== 'signup');
-    $('#forgotPwdRow')?.classList.toggle('hidden', safeMode !== 'signin');
-    $('#authSubmitBtn').textContent = safeMode === 'signup' ? meta.submitSignup : meta.submitSignin;
-    $('#authModalTitle').textContent = safeMode === 'signup' ? `Create ${auth.portal === 'faculty' ? 'Faculty' : 'Student'} Account` : meta.title;
+    $('#authNameField').classList.toggle('hidden', !isSignup);
+    $('#authNameInput').required = isSignup;
+
+    // Show role-specific profile collection fields during signup
+    const detailsWrap = $('#authSignupDetailsWrap');
+    const facFields = $('#authFacultyFields');
+    const stuFields = $('#authStudentFields');
+    if (detailsWrap) detailsWrap.classList.toggle('hidden', !isSignup);
+    if (facFields) facFields.classList.toggle('hidden', !(isSignup && auth.portal === 'faculty'));
+    if (stuFields) stuFields.classList.toggle('hidden', !(isSignup && auth.portal === 'student'));
+    $('#authDeptInput').required = isSignup;
+    $('#authSubjectInput').required = isSignup && auth.portal === 'faculty';
+
+    $('#forgotPwdRow')?.classList.toggle('hidden', isSignup);
+    $('#authSubmitBtn').textContent = isSignup ? meta.submitSignup : meta.submitSignin;
+    $('#authModalTitle').textContent = isSignup ? `Create ${auth.portal === 'faculty' ? 'Faculty' : 'Student / CR'} Account` : meta.title;
     const pwdLabel = $('#authPasswordLabel');
     const pwdHint = $('#authPasswordHint');
     if (pwdLabel) {
-      pwdLabel.textContent = safeMode === 'signup' ? 'Create Your Own Secret Password *' : 'Your Personal Secret Password';
+      pwdLabel.textContent = isSignup ? 'Create Your Own Secret Password *' : 'Your Personal Secret Password';
     }
     if (pwdHint) {
-      pwdHint.textContent = safeMode === 'signup'
+      pwdHint.textContent = isSignup
         ? 'Choose a private password only you know (6+ characters) — separate from the shared portal password.'
         : 'Enter the personal secret password you created for your Gmail account.';
     }
@@ -1960,7 +1982,7 @@
     });
 
     if (!filtered.length) {
-      tbody.innerHTML = `<tr><td colspan="5" class="muted-meta" style="text-align:center;padding:18px;">No users match this filter.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="muted-meta" style="text-align:center;padding:18px;">No users match this filter.</td></tr>`;
       return;
     }
 
@@ -1994,10 +2016,17 @@
         const reqHint = p.role === 'student' && p.requested_role === 'faculty'
           ? `<span class="req-role-hint">Requested: Faculty</span>`
           : '';
+        const detailParts = [];
+        if (p.department) detailParts.push(`<strong>${esc(p.department)}</strong>`);
+        if (p.semester) detailParts.push(esc(p.semester));
+        if (p.subject) detailParts.push(`Subj: ${esc(p.subject)}`);
+        if (p.roll_no) detailParts.push(`Roll: ${esc(p.roll_no)}`);
+        const detailHtml = detailParts.length ? detailParts.join(' · ') : '<span class="muted-meta">—</span>';
         return `
           <tr>
             <td><strong>${esc(p.full_name || '—')}</strong>${userBadge}${reqHint}</td>
             <td>${esc(p.email)}</td>
+            <td style="font-size:12px;">${detailHtml}</td>
             <td>${stBadge}</td>
             <td>
               <select class="select-control compact" data-set-user-role="${esc(p.id)}" ${isSelf ? 'disabled title="You cannot demote yourself"' : ''}>
@@ -2042,12 +2071,12 @@
   async function loadAdminProfiles() {
     const tbody = $('#adminProfilesBody');
     if (!isCloud() || !isAdmin()) return;
-    tbody.innerHTML = `<tr><td colspan="5" class="muted-meta">Loading users...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="muted-meta">Loading users...</td></tr>`;
     try {
       adminProfilesCache = await backend.listProfiles();
       renderAdminProfilesTable();
     } catch (err) {
-      tbody.innerHTML = `<tr><td colspan="5" style="color:var(--absent)">Failed to load users: ${esc(err.message)}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" style="color:var(--absent)">Failed to load users: ${esc(err.message)}</td></tr>`;
     }
   }
 
@@ -3210,13 +3239,28 @@
             throw new Error('Admin accounts cannot be self-registered.');
           }
           const reqRole = auth.portal === 'faculty' ? 'faculty' : 'student';
-          const res = await backend.signUp(email, password, fullName, reqRole);
+          const department = $('#authDeptInput').value.trim();
+          const semester = reqRole === 'faculty'
+            ? $('#authFacSemInput').value.trim()
+            : $('#authStuSemInput').value;
+          const subject = reqRole === 'faculty' ? $('#authSubjectInput').value.trim() : '';
+          const rollNo = reqRole === 'student' ? $('#authRollInput').value.trim() : '';
+          if (!fullName) throw new Error('Please enter your full name.');
+          if (!department) throw new Error('Please enter your department.');
+          if (reqRole === 'faculty' && !subject) throw new Error('Please enter the subject(s) you teach.');
+
+          const res = await backend.signUp(email, password, fullName, reqRole, {
+            department,
+            semester,
+            subject,
+            rollNo,
+          });
           if (res.session) {
             auth.user = res.user;
             $('#authModal').classList.add('hidden');
             await syncFromCloud(true);
           } else {
-            okBox.textContent = `${reqRole === 'faculty' ? 'Faculty' : 'Student'} account created! Confirm your email, then wait for Admin approval.`;
+            okBox.textContent = `${reqRole === 'faculty' ? 'Faculty' : 'Student / CR'} account created! Confirm your Gmail, then wait for Admin approval.`;
             okBox.classList.remove('hidden');
           }
         } else {
