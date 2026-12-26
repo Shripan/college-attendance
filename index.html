@@ -56,6 +56,10 @@
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
           <span>Verify Check-In</span>
         </button>
+        <button class="nav-item" data-view="ai">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+          <span>AI Oversight</span>
+        </button>
 
         <div class="nav-group-label">Records</div>
         <button class="nav-item" data-view="register">
@@ -501,6 +505,122 @@
                   </div>
                 </div>
               </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: GOOGLE AI OVERSIGHT -->
+        <section class="view" id="view-ai" aria-label="Google AI Oversight">
+          <div class="card ai-controls-card">
+            <div class="card-header wrap" style="margin-bottom:0;">
+              <div>
+                <h2 class="card-title" style="display:flex;align-items:center;gap:8px;">
+                  <span>Google AI Attendance Oversight</span>
+                  <span class="badge badge-neutral" id="aiModeBadge">Live Audit + Gemini</span>
+                </h2>
+                <p class="card-subtitle">Detects shortage threats, students present on campus (main attendance / GPS) but absent in class, and consecutive absence streaks.</p>
+              </div>
+              <div class="toolbar-right">
+                <input type="date" id="aiDateInput" class="input-control compact" aria-label="Audit date" />
+                <select id="aiDeptFilter" class="select-control compact" aria-label="Filter AI audit by department">
+                  <option value="all">All Departments</option>
+                </select>
+                <button type="button" class="btn btn-secondary btn-sm" id="aiRefreshBtn">Refresh Audit</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="kpi-grid ai-kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">Below-Threshold Threat</div>
+              <div class="kpi-value" id="aiKpiShortage" style="color:var(--absent)">0</div>
+              <div class="kpi-sub">Students below minimum %</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Warning Zone</div>
+              <div class="kpi-value" id="aiKpiWarning" style="color:var(--late)">0</div>
+              <div class="kpi-sub">Within +10% of shortage</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">On-Campus / Bunk Alerts</div>
+              <div class="kpi-value" id="aiKpiBunk" style="color:var(--accent)">0</div>
+              <div class="kpi-sub" id="aiKpiBunkSub">Present on campus, absent in class</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Absent 2+ In A Row</div>
+              <div class="kpi-value" id="aiKpiStreaks">0</div>
+              <div class="kpi-sub">Consecutive absence streaks</div>
+            </div>
+          </div>
+
+          <div class="card ai-ask-card">
+            <div class="card-header wrap">
+              <div>
+                <h2 class="card-title">Ask Google AI (Gemini)</h2>
+                <p class="card-subtitle">Get plain-English risk analysis, bunking explanations, and draft shortage warning notices powered by Gemini.</p>
+              </div>
+              <span class="badge badge-info" id="aiGeminiStatus">Gemini Server Proxy</span>
+            </div>
+            <div class="ai-prompt-chips">
+              <button type="button" class="pill" data-ai-prompt="Run a full attendance health audit covering shortage threats, warning zone, on-campus vs absent mismatches, and consecutive absence streaks.">Full Attendance Audit</button>
+              <button type="button" class="pill" data-ai-prompt="Which students were present on campus (main attendance of the day or GPS check-in) but marked absent in another subject on this date?">Who Is Bunking Today?</button>
+              <button type="button" class="pill" data-ai-prompt="List every student below the required attendance threshold ordered by highest risk, and tell me how many consecutive classes each must attend to recover.">Critical Shortage Threats</button>
+              <button type="button" class="pill" data-ai-prompt="Draft a polite, formal warning notice template that faculty can send to students below the attendance threshold and their parents.">Draft Warning Notice</button>
+            </div>
+            <form id="aiAskForm" class="ai-ask-row">
+              <input type="text" id="aiQuestionInput" class="input-control" placeholder="Ask about shortage risks, on-campus bunking, trends, or draft a notice..." required />
+              <button type="submit" class="btn btn-primary" id="aiAskSubmitBtn">Ask Google AI</button>
+            </form>
+            <div id="aiResponseBox" class="ai-response-box hidden"></div>
+          </div>
+
+          <div class="dashboard-grid">
+            <div class="card">
+              <div class="card-header wrap">
+                <div>
+                  <h2 class="card-title">On-Campus Presence vs Absent Classes</h2>
+                  <p class="card-subtitle">Students who gave main attendance of the day (or verified GPS campus check-in) yet were marked Absent in another class on the same date</p>
+                </div>
+                <span class="badge badge-warning" id="aiBunkBadge">0 flagged</span>
+              </div>
+              <div id="aiBunkList" class="ai-list"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header wrap">
+                <div>
+                  <h2 class="card-title">Consecutive Absence Streaks</h2>
+                  <p class="card-subtitle">Students absent 2 or more consecutive sessions in a subject</p>
+                </div>
+                <span class="badge badge-neutral" id="aiStreakBadge">0 streaks</span>
+              </div>
+              <div id="aiStreakList" class="ai-list"></div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:18px;">
+            <div class="card-header wrap">
+              <div>
+                <h2 class="card-title">Below-Attendance Threat Watchlist</h2>
+                <p class="card-subtitle">Sorted from lowest attendance % — includes exact consecutive classes needed to recover above the required threshold</p>
+              </div>
+              <span class="badge badge-danger" id="aiThreatBadge">0 at risk</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Roll No.</th>
+                    <th>Student</th>
+                    <th>Subject (Dept / Sem)</th>
+                    <th class="text-center">Attended</th>
+                    <th class="text-center">Attendance %</th>
+                    <th class="text-center">Classes to Recover</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="aiThreatTableBody"></tbody>
+              </table>
             </div>
           </div>
         </section>

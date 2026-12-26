@@ -9,6 +9,7 @@
     dashboard: { title: 'Dashboard', subtitle: 'Overview of classroom attendance, trends, and shortage alerts' },
     take: { title: 'Take Attendance', subtitle: 'Mark student presence for a lecture, lab, or tutorial session' },
     verify: { title: 'Verify Check-In', subtitle: 'Live GPS geofence and watermarked camera selfie verification' },
+    ai: { title: 'AI Oversight', subtitle: 'Google AI (Gemini) shortage threats, campus presence & bunk alerts' },
     register: { title: 'Register & History', subtitle: 'Complete attendance matrix grid and past session log' },
     courses: { title: 'Courses & Students', subtitle: 'Manage subjects, departments, and student rosters' },
     faculty: { title: 'Faculty & Subjects', subtitle: 'Faculty directory grouped with their assigned subjects and CRs' },
@@ -56,6 +57,9 @@
   let coursesDeptFilter = 'all';
   let subFilterDept = 'all';
   let subFilterSem = 'all';
+  let aiDeptFilter = 'all';
+  let aiAuditDate = getTodayISO();
+  let aiLastGpsProofs = [];
   let manageCourseId = state.activeCourseId || (state.courses[0] && state.courses[0].id) || null;
 
   function getAllDepartments() {
@@ -546,6 +550,7 @@
     if (currentView === 'dashboard') renderDashboard();
     else if (currentView === 'take') renderTakeAttendance();
     else if (currentView === 'verify') renderVerifyView();
+    else if (currentView === 'ai') renderAiView();
     else if (currentView === 'register') renderRegister();
     else if (currentView === 'courses') renderCoursesView();
     else if (currentView === 'faculty') renderFacultyView();
@@ -1199,6 +1204,303 @@
       renderFocusCard();
       $('#focusModal').classList.add('hidden');
       toast('Roll-call finished! Click Save Attendance to persist.', 'success');
+    }
+  }
+
+  // ================= Google AI Oversight View =================
+  function computeRecoveryClasses(num, den, thresholdPct) {
+    const t = Number(thresholdPct) / 100;
+    if (t <= 0 || t >= 1 || den === 0) return 0;
+    const needed = Math.ceil((t * den - num) / (1 - t));
+    return needed > 0 ? needed : 0;
+  }
+
+  function computeAiAuditSnapshot(targetDate, deptFilter) {
+    const courses = state.courses.filter((c) => deptFilter === 'all' || (c.department || '') === deptFilter);
+    const courseIds = new Set(courses.map((c) => c.id));
+    const lateW = Number(state.settings.lateWeight ?? 1);
+    const excusedPolicy = state.settings.excusedPolicy || 'exclude';
+
+    const threats = [];
+    const warnings = [];
+    const streaks = [];
+
+    courses.forEach((course) => {
+      const th = getCourseThreshold(course);
+      const sessions = getCourseSessions(course.id).sort((a, b) => (a.date + a.slot).localeCompare(b.date + b.slot));
+      const roster = getRoster(course.id);
+
+      roster.forEach((st) => {
+        const stats = getStudentStats(course.id, st.id, sessions);
+        if (stats.rate !== null) {
+          let num = stats.P + stats.L * lateW;
+          let den = stats.P + stats.A + stats.L;
+          if (excusedPolicy === 'present') { num += stats.E; den += stats.E; }
+          const recover = computeRecoveryClasses(num, den, th);
+          const item = {
+            roll: st.roll,
+            name: st.name,
+            courseCode: course.code,
+            courseTitle: course.title,
+            department: course.department || '',
+            semester: course.semester || '',
+            threshold: th,
+            rate: stats.rate,
+            present: stats.P + stats.L,
+            absent: stats.A,
+            total: den,
+            recoverClasses: recover,
+            severity: stats.rate < 60 ? 'critical' : stats.rate < th ? 'shortage' : 'warning',
+          };
+          if (stats.rate < th) threats.push(item);
+          else if (stats.rate < th + 10) warnings.push(item);
+        }
+
+        // Consecutive absence streak ending at latest marked session
+        let streak = 0;
+        for (let i = sessions.length - 1; i >= 0; i--) {
+          const val = sessions[i].records?.[st.id];
+          if (val === 'A') streak += 1;
+          else if (val === 'P' || val === 'L' || val === 'E') break;
+        }
+        if (streak >= 2) {
+          streaks.push({
+            roll: st.roll,
+            name: st.name,
+            courseCode: course.code,
+            courseTitle: course.title,
+            semester: course.semester || '',
+            streak,
+          });
+        }
+      });
+    });
+
+    threats.sort((a, b) => a.rate - b.rate);
+    warnings.sort((a, b) => a.rate - b.rate);
+    streaks.sort((a, b) => b.streak - a.streak);
+
+    // Cross-check on-campus presence (main/first attendance of the day OR GPS verified check-in) vs Absent on same date
+    const byRoll = {};
+    const ensureRoll = (roll, name, dept, sem) => {
+      const key = String(roll || name).trim().toLowerCase();
+      if (!byRoll[key]) {
+        byRoll[key] = { roll, name, department: dept || '', semester: sem || '', presentIn: [], absentIn: [], gpsOnCampus: false };
+      }
+      return byRoll[key];
+    };
+
+    const daySessions = state.sessions
+      .filter((s) => s.date === targetDate && courseIds.has(s.courseId))
+      .sort((a, b) => (a.slot || '').localeCompare(b.slot || ''));
+
+    daySessions.forEach((sess, idx) => {
+      const c = getCourse(sess.courseId);
+      if (!c) return;
+      const roster = getRoster(c.id);
+      const label = `${c.code} (${sess.slot || 'Period'})`;
+      roster.forEach((st) => {
+        const val = sess.records?.[st.id];
+        if (val === 'P' || val === 'L') {
+          const entry = ensureRoll(st.roll, st.name, c.department, c.semester);
+          entry.presentIn.push(idx === 0 ? `${label} · Main/First` : label);
+        } else if (val === 'A') {
+          const entry = ensureRoll(st.roll, st.name, c.department, c.semester);
+          entry.absentIn.push(label);
+        }
+      });
+    });
+
+    // Include GPS-verified check-ins on targetDate (if loaded or stored locally)
+    (aiLastGpsProofs || []).forEach((sub) => {
+      const subDate = String(sub.created_at || sub.createdAt || '').slice(0, 10);
+      if (subDate !== targetDate) return;
+      if (sub.within_geofence || sub.withinGeofence || sub.status === 'approved') {
+        const c = getCourse(sub.course_id || sub.courseId);
+        if (c && !courseIds.has(c.id)) return;
+        const entry = ensureRoll(sub.student_roll || sub.studentRoll, sub.student_name || sub.studentName, c?.department, c?.semester);
+        entry.gpsOnCampus = true;
+        entry.presentIn.push(`GPS Campus Check-In${c ? ' (' + c.code + ')' : ''}`);
+      }
+    });
+
+    const bunkAlerts = Object.values(byRoll).filter((e) => e.presentIn.length > 0 && e.absentIn.length > 0);
+    const campusPresentCount = Object.values(byRoll).filter((e) => e.presentIn.length > 0).length;
+
+    return {
+      date: targetDate,
+      department: deptFilter,
+      institution: state.settings.institution || 'NIELIT',
+      totalCourses: courses.length,
+      sessionsToday: daySessions.length,
+      campusPresentCount,
+      threats,
+      warnings,
+      streaks,
+      bunkAlerts,
+    };
+  }
+
+  function formatSafeAiMarkdown(text) {
+    const lines = esc(String(text || '')).split(/\r?\n/);
+    let html = '';
+    let inList = false;
+    lines.forEach((raw) => {
+      const line = raw.trim();
+      if (!line) {
+        if (inList) { html += '</ul>'; inList = false; }
+        return;
+      }
+      const bolded = line.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+      if (/^#{1,4}\s+/.test(line)) {
+        if (inList) { html += '</ul>'; inList = false; }
+        html += `<h4>${bolded.replace(/^#{1,4}\s+/, '')}</h4>`;
+      } else if (/^[-*]\s+/.test(line) || /^\d+\.\s+/.test(line)) {
+        if (!inList) { html += '<ul>'; inList = true; }
+        html += `<li>${bolded.replace(/^([-*]|\d+\.)\s+/, '')}</li>`;
+      } else {
+        if (inList) { html += '</ul>'; inList = false; }
+        html += `<p style="margin:4px 0;">${bolded}</p>`;
+      }
+    });
+    if (inList) html += '</ul>';
+    return html;
+  }
+
+  async function renderAiView() {
+    const dateInput = $('#aiDateInput');
+    if (dateInput && !dateInput.value) dateInput.value = aiAuditDate;
+    else if (dateInput) aiAuditDate = dateInput.value;
+
+    const deptSel = $('#aiDeptFilter');
+    const allDepts = getAllDepartments();
+    if (deptSel) {
+      deptSel.innerHTML = `<option value="all">All Departments</option>` + allDepts.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+      deptSel.value = allDepts.includes(aiDeptFilter) ? aiDeptFilter : 'all';
+      aiDeptFilter = deptSel.value;
+    }
+
+    // Grab local GPS submissions (and cloud ones if available)
+    aiLastGpsProofs = Array.isArray(state.checkinSubmissions) ? [...state.checkinSubmissions] : [];
+    const snap = computeAiAuditSnapshot(aiAuditDate, aiDeptFilter);
+
+    $('#aiKpiShortage').textContent = String(snap.threats.length);
+    $('#aiKpiWarning').textContent = String(snap.warnings.length);
+    $('#aiKpiBunk').textContent = String(snap.bunkAlerts.length);
+    $('#aiKpiBunkSub').textContent = `${snap.campusPresentCount} present on campus on ${snap.date}`;
+    $('#aiKpiStreaks').textContent = String(snap.streaks.length);
+
+    $('#aiBunkBadge').textContent = `${snap.bunkAlerts.length} flagged`;
+    $('#aiStreakBadge').textContent = `${snap.streaks.length} streaks`;
+    $('#aiThreatBadge').textContent = `${snap.threats.length + snap.warnings.length} at risk`;
+
+    const bunkEl = $('#aiBunkList');
+    if (!snap.bunkAlerts.length) {
+      bunkEl.innerHTML = `<div class="muted-meta" style="padding:8px 2px;">No on-campus bunk alerts detected for <strong>${esc(snap.date)}</strong> (${snap.sessionsToday} session${snap.sessionsToday === 1 ? '' : 's'} recorded today).</div>`;
+    } else {
+      bunkEl.innerHTML = snap.bunkAlerts.map((b) => `
+        <div class="ai-alert-item">
+          <div class="ai-alert-top">
+            <strong>${esc(b.roll)} — ${esc(b.name)}</strong>
+            <span class="badge ${b.gpsOnCampus ? 'badge-danger' : 'badge-warning'}">${b.gpsOnCampus ? 'GPS On Campus · Absent' : 'Present Earlier · Absent'}</span>
+          </div>
+          <div class="ai-alert-meta"><strong>Present in:</strong> ${esc(b.presentIn.join(', '))}</div>
+          <div class="ai-alert-meta" style="color:var(--absent);"><strong>Absent in:</strong> ${esc(b.absentIn.join(', '))}</div>
+        </div>
+      `).join('');
+    }
+
+    const streakEl = $('#aiStreakList');
+    if (!snap.streaks.length) {
+      streakEl.innerHTML = `<div class="muted-meta" style="padding:8px 2px;">No students currently have 2+ consecutive absences.</div>`;
+    } else {
+      streakEl.innerHTML = snap.streaks.slice(0, 12).map((s) => `
+        <div class="ai-alert-item">
+          <div class="ai-alert-top">
+            <strong>${esc(s.roll)} — ${esc(s.name)}</strong>
+            <span class="badge badge-danger">${s.streak} absent in a row</span>
+          </div>
+          <div class="ai-alert-meta">${esc(s.courseCode)} — ${esc(s.courseTitle)}${s.semester ? ' (' + esc(s.semester) + ')' : ''}</div>
+        </div>
+      `).join('');
+    }
+
+    const threatBody = $('#aiThreatTableBody');
+    const combined = [...snap.threats, ...snap.warnings];
+    if (!combined.length) {
+      threatBody.innerHTML = `<tr><td colspan="7" class="muted-meta" style="text-align:center;padding:18px;">No students are below threshold or in the warning zone yet.</td></tr>`;
+    } else {
+      threatBody.innerHTML = combined.map((t) => {
+        const badgeCls = t.severity === 'critical' ? 'badge-danger' : t.severity === 'shortage' ? 'badge-danger' : 'badge-warning';
+        const badgeTxt = t.severity === 'critical' ? 'Critical' : t.severity === 'shortage' ? 'Shortage' : 'Warning';
+        return `
+          <tr>
+            <td><strong>${esc(t.roll)}</strong></td>
+            <td>${esc(t.name)}</td>
+            <td>${esc(t.courseCode)} — ${esc(t.courseTitle)} <span class="muted-meta">${esc([t.department, t.semester].filter(Boolean).join(' · '))}</span></td>
+            <td class="text-center">${t.present}/${t.total}</td>
+            <td class="text-center"><strong>${t.rate}%</strong></td>
+            <td class="text-center">${t.recoverClasses > 0 ? `+${t.recoverClasses} class${t.recoverClasses === 1 ? '' : 'es'}` : '—'}</td>
+            <td><span class="badge ${badgeCls}">${badgeTxt}</span></td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+
+  async function runGeminiOversight(question) {
+    const outBox = $('#aiResponseBox');
+    const btn = $('#aiAskSubmitBtn');
+    const statusBadge = $('#aiGeminiStatus');
+    outBox.classList.remove('hidden', 'error');
+
+    if (!isCloud() || !auth.user) {
+      outBox.classList.add('error');
+      outBox.innerHTML = `<strong>Sign in required:</strong> Connect to Supabase and sign in with an Admin or approved Faculty account to ask Google AI (Gemini). The live audit panels above already work offline!`;
+      return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = 'Analyzing...';
+    outBox.innerHTML = `<div class="ai-response-meta">Asking Google AI (Gemini)...</div><p class="muted-meta">Analyzing shortage threats, on-campus presence vs absent classes, and streaks...</p>`;
+
+    try {
+      const snap = computeAiAuditSnapshot(aiAuditDate, aiDeptFilter);
+      const compactContext = {
+        date: snap.date,
+        department: snap.department,
+        sessionsToday: snap.sessionsToday,
+        campusPresentCount: snap.campusPresentCount,
+        shortageCount: snap.threats.length,
+        warningCount: snap.warnings.length,
+        bunkAlerts: snap.bunkAlerts.slice(0, 30),
+        shortageThreats: snap.threats.slice(0, 40),
+        warningZone: snap.warnings.slice(0, 25),
+        consecutiveAbsentStreaks: snap.streaks.slice(0, 25),
+      };
+      const res = await backend.askGeminiAssistant(question, compactContext);
+      if (res?.configured === false) {
+        if (statusBadge) { statusBadge.className = 'badge badge-warning'; statusBadge.textContent = 'API Key Not Set'; }
+        outBox.innerHTML = `<div class="ai-response-meta">Google AI Setup Needed</div>
+          <p>The live audit cards below are already active. To turn on Gemini chat, add your free key from <strong>Google AI Studio</strong>:</p>
+          <ul>
+            <li>1. Create a key at <strong>aistudio.google.com/apikey</strong></li>
+            <li>2. In Supabase Dashboard → <strong>Edge Functions → Secrets</strong>, add <code>GEMINI_API_KEY</code></li>
+            <li>3. Deploy the <code>gemini-assistant</code> function (included in <code>supabase/functions/gemini-assistant/index.ts</code>)</li>
+          </ul>`;
+        return;
+      }
+      if (res?.error) {
+        throw new Error(res.error);
+      }
+      if (statusBadge) { statusBadge.className = 'badge badge-success'; statusBadge.textContent = `Gemini (${res.model || 'gemini-helium'})`; }
+      outBox.innerHTML = `<div class="ai-response-meta">Google AI · ${esc(res.model || 'gemini-helium')}</div>${formatSafeAiMarkdown(res.answer || '')}`;
+    } catch (err) {
+      outBox.classList.add('error');
+      outBox.innerHTML = `<strong>Google AI unavailable:</strong> ${esc(err.message || 'Check that the gemini-assistant Supabase Edge Function is deployed.')}`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Ask Google AI';
     }
   }
 
@@ -2474,6 +2776,34 @@
       syncShellLabels();
       renderSettings();
       toast(`Removed subject "${target.title}".`, 'info');
+    });
+
+    // Google AI Oversight controls
+    $('#aiDateInput')?.addEventListener('change', (e) => {
+      aiAuditDate = e.target.value || getTodayISO();
+      renderAiView();
+    });
+    $('#aiDeptFilter')?.addEventListener('change', (e) => {
+      aiDeptFilter = e.target.value;
+      renderAiView();
+    });
+    $('#aiRefreshBtn')?.addEventListener('click', () => {
+      renderAiView();
+      toast('AI audit refreshed.', 'info');
+    });
+    $$('[data-ai-prompt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const q = btn.dataset.aiPrompt;
+        const inp = $('#aiQuestionInput');
+        if (inp) inp.value = q;
+        runGeminiOversight(q);
+      });
+    });
+    $('#aiAskForm')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const q = ($('#aiQuestionInput')?.value || '').trim();
+      if (!q) return;
+      runGeminiOversight(q);
     });
 
     // Take Attendance controls

@@ -728,6 +728,19 @@
     return data || [];
   }
 
+  // ---------------- Google AI (Gemini) Oversight via Edge Function ----------------
+  async function askGeminiAssistant(question, context) {
+    const sb = requireClient();
+    const { data, error } = await sb.functions.invoke('gemini-assistant', {
+      body: { question, context },
+    });
+    if (error) {
+      // Distinguish undeployed function cleanly
+      throw new Error(error.message || 'Could not reach the Google AI Edge Function.');
+    }
+    return data || {};
+  }
+
   window.RollCallBackend = {
     init,
     isConfigured,
@@ -768,5 +781,6 @@
     verifyPortalPasscode,
     setPortalPasscode,
     getPortalPasscodeStatus,
+    askGeminiAssistant,
   };
 })();
