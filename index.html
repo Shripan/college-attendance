@@ -403,7 +403,7 @@
                     <option value="Sem 8">Semester 8</option>
                   </select>
                 </div>
-                <div class="field">
+                <div class="field hidden" id="verifyCourseField">
                   <label for="verifyCourseSelect">Course / Subject</label>
                   <select id="verifyCourseSelect" class="select-control"></select>
                 </div>
@@ -496,19 +496,19 @@
                       </select>
                     </div>
                   </div>
+                  <div class="field hidden" id="stuVerifyCourseField">
+                    <label for="stuCheckinCourse">Course / Subject *</label>
+                    <select id="stuCheckinCourse" class="select-control"></select>
+                  </div>
                   <div class="form-row-2">
-                    <div class="field">
-                      <label for="stuCheckinCourse">Course / Subject *</label>
-                      <select id="stuCheckinCourse" class="select-control"></select>
-                    </div>
                     <div class="field">
                       <label for="stuCheckinCode">6-Digit Session Code *</label>
                       <input type="text" id="stuCheckinCode" class="input-control code-input" maxlength="6" inputmode="numeric" placeholder="e.g., 482910" />
                     </div>
-                  </div>
-                  <div class="field">
-                    <label for="stuCheckinStudent">Select Your Name / Roll No. *</label>
-                    <select id="stuCheckinStudent" class="select-control"></select>
+                    <div class="field">
+                      <label for="stuCheckinStudent">Select Your Name / Roll No. *</label>
+                      <select id="stuCheckinStudent" class="select-control"></select>
+                    </div>
                   </div>
 
                   <!-- Step 1: GPS -->

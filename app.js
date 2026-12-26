@@ -5008,11 +5008,13 @@
         if (verifySemFilter !== 'all' && (c.semester || '') !== verifySemFilter) return false;
         return true;
       });
-      vc.innerHTML = filtered.length
-        ? filtered.map((c) => `<option value="${esc(c.id)}">${esc(formatCourseOptionLabel(c))}</option>`).join('')
-        : '<option value="">No courses for this filter</option>';
-      if (filtered.some((c) => c.id === prev)) vc.value = prev;
-      else if (state.activeCourseId && filtered.some((c) => c.id === state.activeCourseId)) vc.value = state.activeCourseId;
+      const pool = filtered.length ? filtered : state.courses;
+      vc.innerHTML = pool.length
+        ? pool.map((c) => `<option value="${esc(c.id)}">${esc(formatCourseOptionLabel(c))}</option>`).join('')
+        : '<option value="">No courses available</option>';
+      if (pool.some((c) => c.id === prev)) vc.value = prev;
+      else if (state.activeCourseId && pool.some((c) => c.id === state.activeCourseId)) vc.value = state.activeCourseId;
+      else if (pool[0]) vc.value = pool[0].id;
     }
 
     // Student check-in filters + course selector
@@ -5028,11 +5030,13 @@
         if (stuVerifySemFilter !== 'all' && (c.semester || '') !== stuVerifySemFilter) return false;
         return true;
       });
-      sc.innerHTML = filteredS.length
-        ? filteredS.map((c) => `<option value="${esc(c.id)}">${esc(formatCourseOptionLabel(c))}</option>`).join('')
-        : '<option value="">No courses for this filter</option>';
-      if (filteredS.some((c) => c.id === prevS)) sc.value = prevS;
-      else if (state.activeCourseId && filteredS.some((c) => c.id === state.activeCourseId)) sc.value = state.activeCourseId;
+      const poolS = filteredS.length ? filteredS : state.courses;
+      sc.innerHTML = poolS.length
+        ? poolS.map((c) => `<option value="${esc(c.id)}">${esc(formatCourseOptionLabel(c))}</option>`).join('')
+        : '<option value="">No courses available</option>';
+      if (poolS.some((c) => c.id === prevS)) sc.value = prevS;
+      else if (state.activeCourseId && poolS.some((c) => c.id === state.activeCourseId)) sc.value = state.activeCourseId;
+      else if (poolS[0]) sc.value = poolS[0].id;
     }
   }
 
