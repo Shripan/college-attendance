@@ -698,6 +698,32 @@
     if (error) throw error;
   }
 
+  async function verifyPortalPasscode(portal, passcode) {
+    const sb = requireClient();
+    const { data, error } = await sb.rpc('verify_portal_passcode', {
+      p_portal: String(portal),
+      p_passcode: String(passcode || ''),
+    });
+    if (error) throw error;
+    return Boolean(data);
+  }
+
+  async function setPortalPasscode(portal, newPasscode) {
+    const sb = requireClient();
+    const { error } = await sb.rpc('set_portal_passcode', {
+      p_portal: String(portal),
+      p_new_passcode: String(newPasscode || ''),
+    });
+    if (error) throw error;
+  }
+
+  async function getPortalPasscodeStatus() {
+    const sb = requireClient();
+    const { data, error } = await sb.rpc('get_portal_passcode_status');
+    if (error) throw error;
+    return data || [];
+  }
+
   window.RollCallBackend = {
     init,
     isConfigured,
@@ -735,5 +761,8 @@
     submitCheckin,
     fetchCheckinSubmissions,
     reviewCheckinSubmission,
+    verifyPortalPasscode,
+    setPortalPasscode,
+    getPortalPasscodeStatus,
   };
 })();

@@ -108,27 +108,34 @@
       title: 'Admin Login',
       subtitle: 'Institution owner portal — approvals, roles, settings & GPS geofence',
       submitSignin: 'Sign In as Admin',
-      emailPlaceholder: 'owner@college.edu',
+      emailPlaceholder: 'owner@gmail.com',
       allowSignup: false,
+      needsPasscode: false,
       footnote: 'Admin access is strictly restricted to accounts promoted by the institution owner.',
     },
     faculty: {
       title: 'Faculty Login',
-      subtitle: 'Teachers portal — manage courses, rosters, attendance & assign Class CRs',
+      subtitle: 'Teachers portal — sign in with your personal Gmail + Faculty common password',
       submitSignin: 'Sign In as Faculty',
       submitSignup: 'Request Faculty Account',
-      emailPlaceholder: 'faculty@college.edu',
+      emailPlaceholder: 'yourname@gmail.com',
+      passcodeLabel: 'Faculty Common Password *',
+      passcodePlaceholder: 'Enter Faculty common password',
       allowSignup: true,
-      footnote: 'New Faculty signups require manual Admin approval and role confirmation before entering.',
+      needsPasscode: true,
+      footnote: 'Use your personal @gmail.com plus the Faculty common password. New signups require Admin approval.',
     },
     student: {
       title: 'Student / CR Login',
-      subtitle: 'View attendance & submit GPS + selfie check-in (Class CRs sign in here too)',
+      subtitle: 'Sign in with your personal Gmail + Student common password (CRs use this too)',
       submitSignin: 'Sign In as Student',
       submitSignup: 'Create Student Account',
-      emailPlaceholder: 'student@college.edu',
+      emailPlaceholder: 'yourname@gmail.com',
+      passcodeLabel: 'Student Common Password *',
+      passcodePlaceholder: 'Enter Student common password',
       allowSignup: true,
-      footnote: 'New Student signups require manual Admin approval. Assigned Class CRs automatically get CR edit access.',
+      needsPasscode: true,
+      footnote: 'Use your personal @gmail.com plus the Student common password. New signups require Admin approval.',
     },
   };
   let adminProfilesCache = [];
@@ -1771,13 +1778,17 @@
       $('#pushLocalToCloudBtn').classList.toggle('hidden', !(isCloud() && isAdmin()));
     }
 
-    // Admin Role Management
+    // Admin Role Management & Portal Common Passwords
     const adminCard = $('#adminRolesCard');
+    const pcCard = $('#portalPasscodesCard');
     if (isCloud() && isAdmin()) {
       adminCard.classList.remove('hidden');
+      pcCard?.classList.remove('hidden');
       loadAdminProfiles();
+      loadPortalPasscodeStatus();
     } else {
       adminCard.classList.add('hidden');
+      pcCard?.classList.add('hidden');
     }
   }
 
@@ -1796,6 +1807,17 @@
     $('#authPortalFootnote').textContent = meta.footnote;
     $('#authAdminOnlyNote')?.classList.toggle('hidden', p !== 'admin');
     $('#authSignupTabBtn')?.classList.toggle('hidden', !meta.allowSignup);
+    const pcField = $('#authPortalPasscodeField');
+    const pcInput = $('#authPortalPasscodeInput');
+    if (pcField && pcInput) {
+      pcField.classList.toggle('hidden', !meta.needsPasscode);
+      pcInput.required = Boolean(meta.needsPasscode);
+      pcInput.value = '';
+      if (meta.needsPasscode) {
+        $('#authPortalPasscodeLabel').textContent = meta.passcodeLabel;
+        pcInput.placeholder = meta.passcodePlaceholder;
+      }
+    }
     $('#authErrorBox').classList.add('hidden');
     $('#authSuccessBox').classList.add('hidden');
 
@@ -1981,6 +2003,27 @@
         `;
       })
       .join('');
+  }
+
+  async function loadPortalPasscodeStatus() {
+    if (!isCloud() || !isAdmin() || !backend?.getPortalPasscodeStatus) return;
+    try {
+      const rows = await backend.getPortalPasscodeStatus();
+      const map = {};
+      rows.forEach((r) => { map[r.portal] = r; });
+      const fEl = $('#facultyPasscodeStatus');
+      const sEl = $('#studentPasscodeStatus');
+      if (fEl) {
+        fEl.className = `badge ${map.faculty ? 'badge-success' : 'badge-warning'}`;
+        fEl.textContent = map.faculty ? 'Configured' : 'Not set';
+      }
+      if (sEl) {
+        sEl.className = `badge ${map.student ? 'badge-success' : 'badge-warning'}`;
+        sEl.textContent = map.student ? 'Configured' : 'Not set';
+      }
+    } catch {
+      // ignore if migration not yet applied
+    }
   }
 
   async function loadAdminProfiles() {
@@ -3111,6 +3154,23 @@
       $('#authSubmitBtn').disabled = true;
 
       try {
+        // Enforce personal @gmail.com login
+        if (!/^[^@\s]+@gmail\.com$/i.test(email)) {
+          throw new Error('Please use your personal Gmail address (@gmail.com) — not a college email.');
+        }
+
+        // Verify separate common portal password server-side for Faculty & Student portals
+        if (auth.portal === 'faculty' || auth.portal === 'student') {
+          const portalCode = ($('#authPortalPasscodeInput')?.value || '').trim();
+          if (!portalCode) {
+            throw new Error(`Please enter the ${auth.portal === 'faculty' ? 'Faculty' : 'Student'} common password.`);
+          }
+          const okCode = await backend.verifyPortalPasscode(auth.portal, portalCode);
+          if (!okCode) {
+            throw new Error(`Incorrect ${auth.portal === 'faculty' ? 'Faculty' : 'Student'} common password. Check with your Admin.`);
+          }
+        }
+
         if (auth.mode === 'signup') {
           if (auth.portal === 'admin') {
             throw new Error('Admin accounts cannot be self-registered.');
@@ -3365,6 +3425,34 @@
         adminStatusFilter = pill.dataset.adminFilter;
         renderAdminProfilesTable();
       });
+    });
+
+    $('#portalPasscodeForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!isCloud() || !isAdmin()) { toast('Admin only.', 'error'); return; }
+      const fCode = $('#cfgFacultyPasscode').value.trim();
+      const sCode = $('#cfgStudentPasscode').value.trim();
+      if (!fCode && !sCode) {
+        toast('Enter a new Faculty or Student common password to save.', 'info');
+        return;
+      }
+      if (fCode && sCode && fCode === sCode) {
+        toast('Faculty and Student common passwords MUST be different!', 'error');
+        return;
+      }
+      try {
+        $('#savePasscodesBtn').disabled = true;
+        if (fCode) await backend.setPortalPasscode('faculty', fCode);
+        if (sCode) await backend.setPortalPasscode('student', sCode);
+        $('#cfgFacultyPasscode').value = '';
+        $('#cfgStudentPasscode').value = '';
+        toast('Portal common passwords saved securely (bcrypt hashed)!', 'success');
+        loadPortalPasscodeStatus();
+      } catch (err) {
+        toast(`Could not save portal password: ${err.message || err}`, 'error');
+      } finally {
+        $('#savePasscodesBtn').disabled = false;
+      }
     });
 
     $('#refreshProfilesBtn').addEventListener('click', loadAdminProfiles);

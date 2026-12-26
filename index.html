@@ -767,6 +767,35 @@
               </p>
             </div>
 
+            <div class="card hidden" id="portalPasscodesCard">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Portal Common Passwords (Admin)</h2>
+                  <p class="card-subtitle">Set separate shared access passwords for <strong>Faculty Login</strong> and <strong>Student / CR Login</strong> (hashed with bcrypt inside Supabase — never stored in code).</p>
+                </div>
+              </div>
+              <form id="portalPasscodeForm" class="form-stack">
+                <div class="field">
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <label for="cfgFacultyPasscode">Faculty Common Password</label>
+                    <span class="badge badge-neutral" id="facultyPasscodeStatus">Not set</span>
+                  </div>
+                  <input type="password" id="cfgFacultyPasscode" class="input-control" minlength="6" placeholder="Enter new Faculty common password (min 6 chars)" />
+                </div>
+                <div class="field">
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <label for="cfgStudentPasscode">Student Common Password</label>
+                    <span class="badge badge-neutral" id="studentPasscodeStatus">Not set</span>
+                  </div>
+                  <input type="password" id="cfgStudentPasscode" class="input-control" minlength="6" placeholder="Enter new Student common password (must differ from Faculty)" />
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary btn-sm" id="savePasscodesBtn">Save Portal Passwords</button>
+                </div>
+              </form>
+              <p class="demo-note" style="margin-top:8px;">Leave a box blank to keep its existing password. The database enforces that Faculty and Student passwords are always different.</p>
+            </div>
+
             <div class="card hidden" id="adminRolesCard" style="grid-column: 1 / -1;">
               <div class="card-header wrap">
                 <div>
@@ -934,8 +963,8 @@
             <input type="text" id="courseFacultyInput" class="input-control" list="facultyOptions" placeholder="Dr. Ananya Kulkarni" required />
           </div>
           <div class="field">
-            <label for="courseFacultyEmailInput">Faculty Email</label>
-            <input type="email" id="courseFacultyEmailInput" class="input-control" placeholder="faculty@college.edu" />
+            <label for="courseFacultyEmailInput">Faculty Gmail</label>
+            <input type="email" id="courseFacultyEmailInput" class="input-control" placeholder="faculty@gmail.com" />
           </div>
         </div>
         <div class="form-row-2">
@@ -990,8 +1019,8 @@
           <input type="text" id="studentNameInput" class="input-control" placeholder="Aarav Sharma" required />
         </div>
         <div class="field">
-          <label for="studentEmailInput">College Email</label>
-          <input type="email" id="studentEmailInput" class="input-control" placeholder="aarav.sharma@college.edu" />
+          <label for="studentEmailInput">Personal Gmail</label>
+          <input type="email" id="studentEmailInput" class="input-control" placeholder="aarav.sharma@gmail.com" />
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-close="studentModal">Cancel</button>
@@ -1112,11 +1141,15 @@
             <input type="text" id="authNameInput" class="input-control" placeholder="Enter your full name" />
           </div>
           <div class="field">
-            <label for="authEmailInput">College Email</label>
-            <input type="email" id="authEmailInput" class="input-control" placeholder="student@college.edu" required />
+            <label for="authEmailInput">Personal Gmail (@gmail.com)</label>
+            <input type="email" id="authEmailInput" class="input-control" placeholder="yourname@gmail.com" required />
+          </div>
+          <div class="field hidden" id="authPortalPasscodeField">
+            <label for="authPortalPasscodeInput" id="authPortalPasscodeLabel">Portal Common Password</label>
+            <input type="password" id="authPortalPasscodeInput" class="input-control" placeholder="Enter shared portal password" />
           </div>
           <div class="field">
-            <label for="authPasswordInput">Password</label>
+            <label for="authPasswordInput">Your Account Password</label>
             <input type="password" id="authPasswordInput" class="input-control" placeholder="Minimum 6 characters" minlength="6" required />
           </div>
           <div style="display:flex;justify-content:flex-end;margin-top:-6px;" id="forgotPwdRow">
@@ -1174,8 +1207,8 @@
             <input type="text" id="crNameInput" class="input-control" placeholder="Rohan Verma" required />
           </div>
           <div class="field">
-            <label for="crEmailInput">CR College Email *</label>
-            <input type="email" id="crEmailInput" class="input-control" placeholder="rohan.verma@college.edu" required />
+            <label for="crEmailInput">CR Personal Gmail *</label>
+            <input type="email" id="crEmailInput" class="input-control" placeholder="rohan.verma@gmail.com" required />
           </div>
           <div class="field field-end">
             <button type="submit" class="btn btn-primary">Add Class CR</button>
