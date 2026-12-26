@@ -90,7 +90,8 @@
             <span class="role-badge hidden" id="sidebarRoleBadge">Faculty</span>
           </div>
           <div class="account-email hidden" id="accountEmailText"></div>
-          <div class="account-actions">
+          <div class="account-actions" style="display:flex;flex-direction:column;gap:6px;">
+            <button type="button" class="btn btn-ghost btn-sm full-w hidden" id="changeMyPasswordBtn" style="font-size:12px;">Change My Password</button>
             <button class="btn btn-secondary btn-sm full-w" id="authActionBtn">Connect / Sign In</button>
           </div>
         </div>
@@ -1146,11 +1147,18 @@
           </div>
           <div class="field hidden" id="authPortalPasscodeField">
             <label for="authPortalPasscodeInput" id="authPortalPasscodeLabel">Portal Common Password</label>
-            <input type="password" id="authPortalPasscodeInput" class="input-control" placeholder="Enter shared portal password" />
+            <div class="pwd-wrap">
+              <input type="password" id="authPortalPasscodeInput" class="input-control" placeholder="Enter shared portal password" />
+              <button type="button" class="pwd-eye-btn" data-toggle-pwd="authPortalPasscodeInput" aria-label="Show or hide password">Show</button>
+            </div>
           </div>
           <div class="field">
-            <label for="authPasswordInput">Your Account Password</label>
-            <input type="password" id="authPasswordInput" class="input-control" placeholder="Minimum 6 characters" minlength="6" required />
+            <label for="authPasswordInput" id="authPasswordLabel">Your Personal Secret Password</label>
+            <div class="pwd-wrap">
+              <input type="password" id="authPasswordInput" class="input-control" placeholder="Minimum 6 characters" minlength="6" required />
+              <button type="button" class="pwd-eye-btn" data-toggle-pwd="authPasswordInput" aria-label="Show or hide password">Show</button>
+            </div>
+            <span class="muted-meta" id="authPasswordHint" style="font-size:11px;">Only you know this password — it protects your personal Gmail account.</span>
           </div>
           <div style="display:flex;justify-content:flex-end;margin-top:-6px;" id="forgotPwdRow">
             <button type="button" class="btn btn-ghost btn-sm" id="forgotPasswordBtn" style="padding:2px 6px;font-size:12px;">Forgot password?</button>
@@ -1269,12 +1277,18 @@
       <form id="resetPwdForm" class="modal-body form-stack">
         <div id="resetPwdError" class="auth-error hidden"></div>
         <div class="field">
-          <label for="newPwdInput">New Password *</label>
-          <input type="password" id="newPwdInput" class="input-control" placeholder="Minimum 6 characters" minlength="6" required />
+          <label for="newPwdInput">New Secret Password *</label>
+          <div class="pwd-wrap">
+            <input type="password" id="newPwdInput" class="input-control" placeholder="Minimum 6 characters" minlength="6" required />
+            <button type="button" class="pwd-eye-btn" data-toggle-pwd="newPwdInput" aria-label="Show or hide password">Show</button>
+          </div>
         </div>
         <div class="field">
-          <label for="confirmPwdInput">Confirm New Password *</label>
-          <input type="password" id="confirmPwdInput" class="input-control" placeholder="Re-enter password" minlength="6" required />
+          <label for="confirmPwdInput">Confirm Secret Password *</label>
+          <div class="pwd-wrap">
+            <input type="password" id="confirmPwdInput" class="input-control" placeholder="Re-enter password" minlength="6" required />
+            <button type="button" class="pwd-eye-btn" data-toggle-pwd="confirmPwdInput" aria-label="Show or hide password">Show</button>
+          </div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-close="resetPwdModal">Cancel</button>

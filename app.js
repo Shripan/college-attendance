@@ -381,6 +381,7 @@
         }
         emailEl.textContent = auth.user.email || '';
         emailEl.classList.remove('hidden');
+        $('#changeMyPasswordBtn')?.classList.remove('hidden');
         authBtn.textContent = 'Sign Out';
       } else {
         dot.className = 'cloud-dot warn';
@@ -388,6 +389,7 @@
         roleEl.classList.add('hidden');
         topRoleEl?.classList.add('hidden');
         emailEl.classList.add('hidden');
+        $('#changeMyPasswordBtn')?.classList.add('hidden');
         authBtn.textContent = 'Sign In';
       }
     } else {
@@ -397,6 +399,7 @@
       roleEl.classList.add('hidden');
       topRoleEl?.classList.add('hidden');
       emailEl.classList.add('hidden');
+      $('#changeMyPasswordBtn')?.classList.add('hidden');
       authBtn.textContent = 'Connect / Sign In';
     }
 
@@ -1846,6 +1849,16 @@
     $('#forgotPwdRow')?.classList.toggle('hidden', safeMode !== 'signin');
     $('#authSubmitBtn').textContent = safeMode === 'signup' ? meta.submitSignup : meta.submitSignin;
     $('#authModalTitle').textContent = safeMode === 'signup' ? `Create ${auth.portal === 'faculty' ? 'Faculty' : 'Student'} Account` : meta.title;
+    const pwdLabel = $('#authPasswordLabel');
+    const pwdHint = $('#authPasswordHint');
+    if (pwdLabel) {
+      pwdLabel.textContent = safeMode === 'signup' ? 'Create Your Own Secret Password *' : 'Your Personal Secret Password';
+    }
+    if (pwdHint) {
+      pwdHint.textContent = safeMode === 'signup'
+        ? 'Choose a private password only you know (6+ characters) — separate from the shared portal password.'
+        : 'Enter the personal secret password you created for your Gmail account.';
+    }
   }
 
   function isEmailAssignedAsAnyCr(email) {
@@ -3103,6 +3116,27 @@
       saveState(state);
       syncShellLabels();
       toast('Settings saved.', 'success');
+    });
+
+    // Show/hide toggle for all password fields
+    document.addEventListener('click', (e) => {
+      const eye = e.target.closest('[data-toggle-pwd]');
+      if (!eye) return;
+      const input = $(`#${eye.dataset.togglePwd}`);
+      if (!input) return;
+      const isHidden = input.type === 'password';
+      input.type = isHidden ? 'text' : 'password';
+      eye.textContent = isHidden ? 'Hide' : 'Show';
+    });
+
+    // Change My Secret Password button (available to every signed-in Admin, Faculty, CR, and Student)
+    $('#changeMyPasswordBtn')?.addEventListener('click', () => {
+      if (!isCloud() || !auth.user) return;
+      $('#resetPwdModalTitle').textContent = 'Change My Secret Password';
+      $('#resetPwdError').classList.add('hidden');
+      $('#newPwdInput').value = '';
+      $('#confirmPwdInput').value = '';
+      $('#resetPwdModal').classList.remove('hidden');
     });
 
     // Cloud Auth, Sync, CR Management & Admin Role Events
