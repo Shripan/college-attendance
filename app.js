@@ -3952,6 +3952,35 @@
   }
 
   // ================= Initialize =================
+  // Capture URL recovery/error flags BEFORE Supabase JS parses & clears the URL hash
+  const INITIAL_HASH = window.location.hash || '';
+  const INITIAL_SEARCH = window.location.search || '';
+  const IS_RECOVERY_URL = /type=recovery/i.test(INITIAL_HASH) || /type=recovery/i.test(INITIAL_SEARCH);
+  let recoveryModalShown = false;
+
+  function showResetPasswordModal() {
+    if (recoveryModalShown) return;
+    recoveryModalShown = true;
+    $('#authModal')?.classList.add('hidden');
+    $('#resetPwdError')?.classList.add('hidden');
+    $('#resetPwdModal')?.classList.remove('hidden');
+  }
+
+  function showAuthUrlErrorIfAny() {
+    const hashParams = new URLSearchParams(INITIAL_HASH.replace(/^#/, ''));
+    const searchParams = new URLSearchParams(INITIAL_SEARCH);
+    const errDesc = hashParams.get('error_description') || searchParams.get('error_description');
+    if (errDesc) {
+      openAuthModal('admin');
+      const errBox = $('#authErrorBox');
+      if (errBox) {
+        errBox.textContent = errDesc.replace(/\+/g, ' ');
+        errBox.classList.remove('hidden');
+      }
+      toast(errDesc.replace(/\+/g, ' '), 'error');
+    }
+  }
+
   async function bindCloudSession() {
     if (!backend || !backend.isConfigured()) {
       auth.cloudEnabled = false;
@@ -3959,25 +3988,12 @@
       return;
     }
     auth.cloudEnabled = true;
-    try {
-      const session = await backend.getSession();
-      auth.user = session?.user || null;
-      if (auth.user) {
-        await syncFromCloud(false);
-      } else {
-        auth.role = 'anon';
-        auth.crCourseIds = [];
-      }
-    } catch (err) {
-      console.warn('Easy Roll cloud init:', err);
-      auth.role = 'anon';
-    }
+
+    // Register auth listener FIRST so PASSWORD_RECOVERY is never missed!
     backend.onAuthStateChange((event, session) => {
       auth.user = session?.user || null;
       if (event === 'PASSWORD_RECOVERY') {
-        $('#authModal')?.classList.add('hidden');
-        $('#resetPwdError')?.classList.add('hidden');
-        $('#resetPwdModal')?.classList.remove('hidden');
+        showResetPasswordModal();
         return;
       }
       if (!auth.user && isCloud()) {
@@ -3987,6 +4003,28 @@
         renderCurrentView();
       }
     });
+
+    try {
+      const session = await backend.getSession();
+      auth.user = session?.user || null;
+      if (auth.user) {
+        await syncFromCloud(false);
+        if (IS_RECOVERY_URL) {
+          showResetPasswordModal();
+        }
+      } else {
+        auth.role = 'anon';
+        auth.crCourseIds = [];
+        if (IS_RECOVERY_URL) {
+          showResetPasswordModal();
+        } else {
+          showAuthUrlErrorIfAny();
+        }
+      }
+    } catch (err) {
+      console.warn('Easy Roll cloud init:', err);
+      auth.role = 'anon';
+    }
   }
 
   async function init() {
