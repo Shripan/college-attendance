@@ -228,7 +228,14 @@
         <!-- VIEW: TAKE ATTENDANCE -->
         <section class="view" id="view-take" aria-label="Take Attendance">
           <div class="card session-meta-card">
-            <div class="session-meta-grid take-meta-6">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+              <div class="segmented" id="takeModeToggle" role="tablist" aria-label="Attendance mode">
+                <button type="button" class="seg-btn active" data-take-mode="subject" role="tab">Subject-Wise Attendance</button>
+                <button type="button" class="seg-btn" data-take-mode="main" role="tab">Main Attendance (Day)</button>
+              </div>
+              <span class="muted-meta" id="takeModeHint" style="font-size:12px;">Subject-wise attendance and Main Attendance (Day) are stored &amp; calculated separately.</span>
+            </div>
+            <div class="session-meta-grid take-meta-6" id="takeMetaGrid">
               <div class="field">
                 <label for="takeDeptSelect">Department</label>
                 <select id="takeDeptSelect" class="select-control">
@@ -249,7 +256,7 @@
                   <option value="Sem 8">Semester 8</option>
                 </select>
               </div>
-              <div class="field">
+              <div class="field" id="takeSubjectField">
                 <label for="takeCourseSelect">Subject</label>
                 <select id="takeCourseSelect" class="select-control"></select>
               </div>
@@ -257,7 +264,7 @@
                 <label for="takeDateInput">Date</label>
                 <input type="date" id="takeDateInput" class="input-control" />
               </div>
-              <div class="field">
+              <div class="field" id="takeSlotField">
                 <label for="takeSlotSelect">Session / Period</label>
                 <select id="takeSlotSelect" class="select-control">
                   <option value="Lecture 1 (09:00)">Lecture 1 (09:00)</option>
@@ -270,7 +277,7 @@
                 </select>
               </div>
               <div class="field field-topic">
-                <label for="takeTopicInput">Lecture Topic / Notes</label>
+                <label for="takeTopicInput" id="takeTopicLabel">Lecture Topic / Notes</label>
                 <input type="text" id="takeTopicInput" class="input-control" placeholder="e.g., Dijkstra's Algorithm" />
               </div>
             </div>
@@ -635,9 +642,24 @@
               </div>
               <div class="toolbar-right">
                 <select id="registerCourseSelect" class="select-control compact"></select>
+                <select id="registerDailyDeptFilter" class="select-control compact hidden" aria-label="Filter day attendance by department">
+                  <option value="all">All Departments</option>
+                </select>
+                <select id="registerDailySemFilter" class="select-control compact hidden" aria-label="Filter day attendance by semester">
+                  <option value="all">All Semesters</option>
+                  <option value="Sem 1">Semester 1</option>
+                  <option value="Sem 2">Semester 2</option>
+                  <option value="Sem 3">Semester 3</option>
+                  <option value="Sem 4">Semester 4</option>
+                  <option value="Sem 5">Semester 5</option>
+                  <option value="Sem 6">Semester 6</option>
+                  <option value="Sem 7">Semester 7</option>
+                  <option value="Sem 8">Semester 8</option>
+                </select>
                 <div class="segmented" id="registerViewToggle">
                   <button class="seg-btn active" data-subview="matrix">Matrix Grid</button>
                   <button class="seg-btn" data-subview="sessions">Session Log</button>
+                  <button class="seg-btn" data-subview="daily">Day Attendance</button>
                 </div>
                 <button class="btn btn-secondary btn-sm" id="exportRegisterCsvBtn">Export CSV</button>
               </div>
@@ -653,6 +675,7 @@
 
             <div id="registerMatrixContainer" class="matrix-wrap"></div>
             <div id="registerSessionsContainer" class="sessions-list hidden"></div>
+            <div id="registerDailyContainer" class="hidden"></div>
           </div>
         </section>
 

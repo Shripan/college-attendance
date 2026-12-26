@@ -176,6 +176,22 @@ create table if not exists public.sessions (
 );
 create index if not exists idx_sessions_course_date on public.sessions (course_id, date);
 
+-- 6b. Main Attendance (Day Attendance) — strictly SEPARATE from subject-wise sessions
+create table if not exists public.daily_attendance (
+  id text primary key,
+  department text not null default '',
+  semester text not null default '',
+  date date not null,
+  notes_header text not null default '',
+  records jsonb not null default '{}'::jsonb,
+  notes jsonb not null default '{}'::jsonb,
+  students_meta jsonb not null default '{}'::jsonb,
+  updated_by uuid references auth.users (id) on delete set null,
+  updated_at timestamptz not null default now(),
+  unique (department, semester, date)
+);
+create index if not exists idx_daily_attendance_date on public.daily_attendance (date, department, semester);
+
 -- 7. Live GPS + Camera Check-In Windows (created by Faculty or Class CR)
 create table if not exists public.checkin_sessions (
   id text primary key,
@@ -305,6 +321,7 @@ $$;
 alter table public.profiles enable row level security;
 alter table public.app_settings enable row level security;
 alter table public.departments enable row level security;
+alter table public.daily_attendance enable row level security;
 alter table public.courses enable row level security;
 alter table public.students enable row level security;
 alter table public.course_editors enable row level security;
@@ -361,6 +378,61 @@ drop policy if exists "departments_delete_faculty" on public.departments;
 create policy "departments_delete_faculty" on public.departments
   for delete to authenticated
   using (public.is_admin());
+
+-- DAILY / MAIN ATTENDANCE (separate from subject-wise sessions)
+drop policy if exists "daily_attendance_select_auth" on public.daily_attendance;
+create policy "daily_attendance_select_auth" on public.daily_attendance
+  for select to authenticated
+  using (public.is_approved());
+
+drop policy if exists "daily_attendance_insert_editors" on public.daily_attendance;
+create policy "daily_attendance_insert_editors" on public.daily_attendance
+  for insert to authenticated
+  with check (
+    public.is_faculty()
+    or (
+      public.is_approved()
+      and exists (
+        select 1 from public.course_editors ce
+        where (ce.user_id = auth.uid() or lower(ce.email) = lower(coalesce(auth.jwt() ->> 'email', '')))
+          and (ce.department = '' or ce.department = public.daily_attendance.department or public.daily_attendance.department = '')
+          and (ce.semester = '' or ce.semester = public.daily_attendance.semester or public.daily_attendance.semester = '')
+      )
+    )
+  );
+
+drop policy if exists "daily_attendance_update_editors" on public.daily_attendance;
+create policy "daily_attendance_update_editors" on public.daily_attendance
+  for update to authenticated
+  using (
+    public.is_faculty()
+    or (
+      public.is_approved()
+      and exists (
+        select 1 from public.course_editors ce
+        where (ce.user_id = auth.uid() or lower(ce.email) = lower(coalesce(auth.jwt() ->> 'email', '')))
+          and (ce.department = '' or ce.department = public.daily_attendance.department or public.daily_attendance.department = '')
+          and (ce.semester = '' or ce.semester = public.daily_attendance.semester or public.daily_attendance.semester = '')
+      )
+    )
+  )
+  with check (
+    public.is_faculty()
+    or (
+      public.is_approved()
+      and exists (
+        select 1 from public.course_editors ce
+        where (ce.user_id = auth.uid() or lower(ce.email) = lower(coalesce(auth.jwt() ->> 'email', '')))
+          and (ce.department = '' or ce.department = public.daily_attendance.department or public.daily_attendance.department = '')
+          and (ce.semester = '' or ce.semester = public.daily_attendance.semester or public.daily_attendance.semester = '')
+      )
+    )
+  );
+
+drop policy if exists "daily_attendance_delete_faculty" on public.daily_attendance;
+create policy "daily_attendance_delete_faculty" on public.daily_attendance
+  for delete to authenticated
+  using (public.is_faculty());
 
 -- COURSES (authenticated read, faculty/admin write)
 drop policy if exists "courses_select_auth" on public.courses;

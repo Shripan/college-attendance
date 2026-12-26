@@ -33,6 +33,7 @@
   if (!Array.isArray(state.departments)) state.departments = [...DEFAULT_DEPARTMENTS];
   if (!Array.isArray(state.checkinSessions)) state.checkinSessions = [];
   if (!Array.isArray(state.checkinSubmissions)) state.checkinSubmissions = [];
+  if (!Array.isArray(state.dailyAttendance)) state.dailyAttendance = [];
 
   // Runtime state for GPS + Live Camera Check-In Verification
   let verifyTab = 'desk';
@@ -54,6 +55,9 @@
   let dashDeptFilter = 'all';
   let takeDeptFilter = 'all';
   let takeSemesterFilter = 'all';
+  let takeMode = 'subject'; // 'subject' | 'main'
+  let registerDailyDept = 'all';
+  let registerDailySem = 'all';
   let coursesDeptFilter = 'all';
   let subFilterDept = 'all';
   let subFilterSem = 'all';
@@ -879,16 +883,110 @@
     draft.dirty = false;
   }
 
+  // ================= Main Attendance (Day Attendance — separate from subject-wise) =================
+  function normalizeRollKey(roll, name) {
+    return String(roll || name || '').trim().toLowerCase();
+  }
+
+  function getDailyPoolRoster(dept, sem) {
+    const map = new Map();
+    const matchingCourses = state.courses.filter((c) => {
+      if (dept && dept !== 'all' && (c.department || '') !== dept) return false;
+      if (sem && sem !== 'all' && (c.semester || '') !== sem) return false;
+      return true;
+    });
+    matchingCourses.forEach((c) => {
+      getRoster(c.id).forEach((st) => {
+        const key = normalizeRollKey(st.roll, st.name);
+        if (!key || map.has(key)) return;
+        map.set(key, {
+          id: key, // rollKey used as stable daily record key
+          roll: st.roll,
+          name: st.name,
+          email: st.email || '',
+          year: st.year || c.semester || '',
+          department: c.department || '',
+        });
+      });
+    });
+    return Array.from(map.values()).sort((a, b) => a.roll.localeCompare(b.roll, undefined, { numeric: true }));
+  }
+
+  function getDailyRecordsFiltered(dept, sem) {
+    return (state.dailyAttendance || [])
+      .filter((d) => {
+        if (dept && dept !== 'all' && (d.department || '') !== dept) return false;
+        if (sem && sem !== 'all' && (d.semester || '') !== sem) return false;
+        return true;
+      })
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  function getDailyStudentStats(rollKey, dept, sem) {
+    const entries = getDailyRecordsFiltered(dept, sem);
+    const counts = { P: 0, A: 0, L: 0, E: 0, U: 0 };
+    entries.forEach((d) => {
+      const st = d.records?.[rollKey] || 'U';
+      if (counts[st] !== undefined) counts[st] += 1;
+    });
+    const rate = computeRateFromCounts(counts);
+    return { ...counts, totalDays: entries.length, rate };
+  }
+
+  function canEditDaily(dept, sem) {
+    if (!isCloud()) return true;
+    if (isFaculty()) return true;
+    if (!auth.crCourseIds.length) return false;
+    return auth.crCourseIds.some((cid) => {
+      const c = getCourse(cid);
+      if (!c) return false;
+      const dOk = !dept || dept === 'all' || !c.department || c.department === dept;
+      const sOk = !sem || sem === 'all' || !c.semester || c.semester === sem;
+      return dOk && sOk;
+    });
+  }
+
+  function loadDailyIntoDraft(date, dept, sem) {
+    const dKey = dept && dept !== 'all' ? dept : '';
+    const sKey = sem && sem !== 'all' ? sem : '';
+    const existing = (state.dailyAttendance || []).find(
+      (x) => x.date === date && (x.department || '') === dKey && (x.semester || '') === sKey
+    );
+    draft.date = date || getTodayISO();
+    draft.activeRowIdx = 0;
+    if (existing) {
+      draft.existingSessionId = existing.id;
+      draft.topic = existing.notesHeader || '';
+      draft.records = { ...(existing.records || {}) };
+      draft.notes = { ...(existing.notes || {}) };
+    } else {
+      draft.existingSessionId = null;
+      draft.topic = '';
+      draft.records = {};
+      draft.notes = {};
+    }
+    draft.dirty = false;
+  }
+
   function getFilteredDraftStudents() {
-    if (!draft.courseId) return [];
-    const roster = getRoster(draft.courseId);
-    const sessions = getCourseSessions(draft.courseId);
     const q = draft.search.trim().toLowerCase();
+    const isMain = takeMode === 'main';
+    let roster = [];
+    let sessions = [];
+    if (isMain) {
+      roster = getDailyPoolRoster(takeDeptFilter, takeSemesterFilter);
+    } else {
+      if (!draft.courseId) return [];
+      roster = getRoster(draft.courseId);
+      sessions = getCourseSessions(draft.courseId);
+    }
 
     const list = roster
       .map((st) => {
         const mark = draft.records[st.id] || 'U';
-        const stats = getStudentStats(draft.courseId, st.id, sessions);
+        const stats = isMain
+          ? getDailyStudentStats(st.id, takeDeptFilter, takeSemesterFilter)
+          : getStudentStats(draft.courseId, st.id, sessions);
         return { student: st, mark, stats };
       })
       .filter((item) => {
@@ -913,6 +1011,52 @@
   }
 
   function renderTakeAttendance() {
+    const isMain = takeMode === 'main';
+    $$('#takeModeToggle .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.takeMode === takeMode));
+    $('#takeSubjectField')?.classList.toggle('hidden', isMain);
+    $('#takeSlotField')?.classList.toggle('hidden', isMain);
+    const topicLbl = $('#takeTopicLabel');
+    if (topicLbl) topicLbl.textContent = isMain ? 'Day Note / Remarks' : 'Lecture Topic / Notes';
+    const topicInp = $('#takeTopicInput');
+    if (topicInp) topicInp.placeholder = isMain ? 'e.g., Assembly / Main Campus Roll' : "e.g., Dijkstra's Algorithm";
+    $('#takeModeHint').textContent = isMain
+      ? 'Main Attendance (Day) marks daily campus presence separately from subject-wise %.'
+      : 'Subject-wise attendance and Main Attendance (Day) are stored & calculated separately.';
+
+    if (isMain) {
+      $('#takeDateInput').value = draft.date;
+      $('#takeTopicInput').value = draft.topic;
+      const scopeLabel = [
+        takeDeptFilter !== 'all' ? takeDeptFilter : 'All Departments',
+        takeSemesterFilter !== 'all' ? takeSemesterFilter : 'All Semesters',
+      ].join(' · ');
+      const canEdit = canEditDaily(takeDeptFilter, takeSemesterFilter);
+      ['#takeTopicInput', '#markAllPresentBtn', '#markAllAbsentBtn', '#focusRollCallBtn', '#clearMarksBtn', '#saveSessionBtn'].forEach((sel) => {
+        const el = $(sel);
+        if (el) el.disabled = !canEdit;
+      });
+      ['#markAllPresentBtn', '#markAllAbsentBtn', '#focusRollCallBtn', '#clearMarksBtn', '#saveSessionBtn'].forEach((sel) => {
+        $(sel)?.classList.toggle('hidden', !canEdit);
+      });
+      const banner = $('#sessionStatusBanner');
+      if (!canEdit) {
+        banner.className = 'session-status-banner new';
+        banner.innerHTML = `<span><strong>Read-only view:</strong> Only <strong>Faculty</strong>, <strong>Admin</strong>, or an assigned <strong>Class CR</strong> can save Main Attendance (Day).</span><span>${esc(formatLongDate(draft.date))}</span>`;
+        $('#saveSessionLabel').textContent = 'View Only';
+      } else if (draft.existingSessionId) {
+        banner.className = 'session-status-banner existing';
+        banner.innerHTML = `<span><strong>Editing Main Attendance (Day):</strong> ${esc(scopeLabel)} on ${esc(formatLongDate(draft.date))}</span><span>Calculated separately from subjects</span>`;
+        $('#saveSessionLabel').textContent = 'Update Day Attendance';
+      } else {
+        banner.className = 'session-status-banner new';
+        banner.innerHTML = `<span><strong>New Main Attendance (Day):</strong> ${esc(scopeLabel)} on ${esc(formatLongDate(draft.date))}</span><span>Saved separately from subject-wise %</span>`;
+        $('#saveSessionLabel').textContent = 'Save Day Attendance';
+      }
+      renderTakeRows();
+      updateTallyBar();
+      return;
+    }
+
     if ((!draft.courseId || !getCourse(draft.courseId)) && takeDeptFilter === 'all') {
       draft.courseId = state.courses[0]?.id || null;
       if (draft.courseId) {
@@ -984,8 +1128,9 @@
   }
 
   function renderTakeRows() {
-    const course = getCourse(draft.courseId);
-    const th = getCourseThreshold(course);
+    const isMain = takeMode === 'main';
+    const course = isMain ? null : getCourse(draft.courseId);
+    const th = isMain ? (state.settings.defaultThreshold || 75) : getCourseThreshold(course);
     const list = getFilteredDraftStudents();
     const tbody = $('#takeAttendanceBody');
     const empty = $('#takeEmptyState');
@@ -993,9 +1138,14 @@
     if (!list.length) {
       tbody.innerHTML = '';
       empty.classList.remove('hidden');
-      empty.innerHTML = getRoster(draft.courseId).length
+      const rawRosterLen = isMain
+        ? getDailyPoolRoster(takeDeptFilter, takeSemesterFilter).length
+        : getRoster(draft.courseId).length;
+      empty.innerHTML = rawRosterLen
         ? '<strong>No matching students</strong>Try clearing your search or status filter.'
-        : '<strong>Empty roster</strong>Add students to this course under Courses &amp; Students.';
+        : isMain
+          ? '<strong>No students in this Department / Semester</strong>Add students under Courses &amp; Students to take Main Attendance (Day).'
+          : '<strong>Empty roster</strong>Add students to this course under Courses &amp; Students.';
       return;
     }
 
@@ -1003,7 +1153,7 @@
     if (draft.activeRowIdx >= list.length) draft.activeRowIdx = list.length - 1;
     if (draft.activeRowIdx < 0) draft.activeRowIdx = 0;
 
-    const canEdit = canEditAttendance(draft.courseId);
+    const canEdit = isMain ? canEditDaily(takeDeptFilter, takeSemesterFilter) : canEditAttendance(draft.courseId);
     const disAttr = canEdit ? '' : 'disabled';
 
     tbody.innerHTML = list
@@ -1045,7 +1195,9 @@
   }
 
   function updateTallyBar() {
-    const roster = draft.courseId ? getRoster(draft.courseId) : [];
+    const roster = takeMode === 'main'
+      ? getDailyPoolRoster(takeDeptFilter, takeSemesterFilter)
+      : (draft.courseId ? getRoster(draft.courseId) : []);
     const counts = { P: 0, A: 0, L: 0, E: 0, U: 0 };
     roster.forEach((st) => {
       const m = draft.records[st.id] || 'U';
@@ -1063,8 +1215,9 @@
   }
 
   function setStudentMark(studentId, status, advanceRow = false) {
-    if (!canEditAttendance(draft.courseId)) {
-      toast('Read-only access for this course.', 'error');
+    const allowed = takeMode === 'main' ? canEditDaily(takeDeptFilter, takeSemesterFilter) : canEditAttendance(draft.courseId);
+    if (!allowed) {
+      toast('Read-only access.', 'error');
       return;
     }
     if (draft.records[studentId] === status && !advanceRow) {
@@ -1082,6 +1235,60 @@
   }
 
   async function saveCurrentSession() {
+    if (takeMode === 'main') {
+      if (!canEditDaily(takeDeptFilter, takeSemesterFilter)) {
+        toast('Only Faculty, Admin, or an assigned Class CR can save Main Attendance (Day).', 'error');
+        return;
+      }
+      const roster = getDailyPoolRoster(takeDeptFilter, takeSemesterFilter);
+      if (!roster.length) {
+        toast('No students found for this Department / Semester yet.', 'error');
+        return;
+      }
+      const dKey = takeDeptFilter !== 'all' ? takeDeptFilter : '';
+      const sKey = takeSemesterFilter !== 'all' ? takeSemesterFilter : '';
+      const cleanNotes = {};
+      Object.entries(draft.notes).forEach(([k, v]) => {
+        if (String(v).trim()) cleanNotes[k] = String(v).trim();
+      });
+      const studentsMeta = {};
+      roster.forEach((st) => {
+        studentsMeta[st.id] = { roll: st.roll, name: st.name, department: st.department || '', semester: st.year || '' };
+      });
+      const existingIdx = (state.dailyAttendance || []).findIndex(
+        (x) => x.date === draft.date && (x.department || '') === dKey && (x.semester || '') === sKey
+      );
+      const entry = {
+        id: existingIdx !== -1 ? state.dailyAttendance[existingIdx].id : createId('day'),
+        department: dKey,
+        semester: sKey,
+        date: draft.date,
+        notesHeader: draft.topic.trim(),
+        records: { ...draft.records },
+        notes: cleanNotes,
+        studentsMeta,
+        updatedAt: new Date().toISOString(),
+      };
+      if (isCloud()) {
+        try {
+          $('#saveSessionBtn').disabled = true;
+          await backend.upsertDailyAttendance(entry, auth.user?.id);
+        } catch (err) {
+          $('#saveSessionBtn').disabled = false;
+          toast(`Cloud save failed: ${err.message || err}`, 'error');
+          return;
+        }
+      }
+      if (existingIdx !== -1) state.dailyAttendance[existingIdx] = entry;
+      else state.dailyAttendance.push(entry);
+      draft.existingSessionId = entry.id;
+      draft.dirty = false;
+      saveState(state);
+      renderTakeAttendance();
+      toast(`Saved Main Attendance (Day) for ${formatShortDate(draft.date)}${isCloud() ? ' to cloud' : ''}.`, 'success');
+      return;
+    }
+
     if (!draft.courseId) {
       toast('Please select a course first.', 'error');
       return;
@@ -1290,6 +1497,20 @@
       return byRoll[key];
     };
 
+    // Include Main Attendance (Day) on targetDate — strongest campus-presence signal!
+    (state.dailyAttendance || [])
+      .filter((d) => d.date === targetDate && (deptFilter === 'all' || !d.department || d.department === deptFilter))
+      .forEach((d) => {
+        Object.entries(d.records || {}).forEach(([rollKey, val]) => {
+          if (val === 'P' || val === 'L') {
+            const meta = d.studentsMeta?.[rollKey] || {};
+            const entry = ensureRoll(meta.roll || rollKey, meta.name || rollKey, d.department || meta.department, d.semester || meta.semester);
+            entry.mainDayPresent = true;
+            entry.presentIn.push(`Main Attendance (Day)${d.semester ? ' · ' + d.semester : ''}`);
+          }
+        });
+      });
+
     const daySessions = state.sessions
       .filter((s) => s.date === targetDate && courseIds.has(s.courseId))
       .sort((a, b) => (a.slot || '').localeCompare(b.slot || ''));
@@ -1303,7 +1524,7 @@
         const val = sess.records?.[st.id];
         if (val === 'P' || val === 'L') {
           const entry = ensureRoll(st.roll, st.name, c.department, c.semester);
-          entry.presentIn.push(idx === 0 ? `${label} · Main/First` : label);
+          entry.presentIn.push(idx === 0 && !entry.mainDayPresent ? `${label} · First Period` : label);
         } else if (val === 'A') {
           const entry = ensureRoll(st.roll, st.name, c.department, c.semester);
           entry.absentIn.push(label);
@@ -1402,7 +1623,7 @@
         <div class="ai-alert-item">
           <div class="ai-alert-top">
             <strong>${esc(b.roll)} — ${esc(b.name)}</strong>
-            <span class="badge ${b.gpsOnCampus ? 'badge-danger' : 'badge-warning'}">${b.gpsOnCampus ? 'GPS On Campus · Absent' : 'Present Earlier · Absent'}</span>
+            <span class="badge ${b.gpsOnCampus || b.mainDayPresent ? 'badge-danger' : 'badge-warning'}">${b.gpsOnCampus ? 'GPS On Campus · Absent' : b.mainDayPresent ? 'Main Attendance · Absent' : 'Present Earlier · Absent'}</span>
           </div>
           <div class="ai-alert-meta"><strong>Present in:</strong> ${esc(b.presentIn.join(', '))}</div>
           <div class="ai-alert-meta" style="color:var(--absent);"><strong>Absent in:</strong> ${esc(b.absentIn.join(', '))}</div>
@@ -1505,12 +1726,161 @@
   }
 
   // ================= Register & History View =================
+  function renderDailyRegister() {
+    const dailyEl = $('#registerDailyContainer');
+    const deptSel = $('#registerDailyDeptFilter');
+    const semSel = $('#registerDailySemFilter');
+    const allDepts = getAllDepartments();
+    if (deptSel) {
+      deptSel.innerHTML = `<option value="all">All Departments</option>` + allDepts.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+      deptSel.value = allDepts.includes(registerDailyDept) ? registerDailyDept : 'all';
+      registerDailyDept = deptSel.value;
+    }
+    if (semSel) semSel.value = registerDailySem;
+
+    $('#registerTitle').textContent = 'Main Attendance (Day) Register';
+    const entries = getDailyRecordsFiltered(registerDailyDept, registerDailySem);
+    if (!entries.length) {
+      dailyEl.innerHTML = `<div class="empty-state"><strong>No Day Attendance recorded yet</strong>Open <strong>Take Attendance → Main Attendance (Day)</strong> to record daily campus attendance separately from subjects.</div>`;
+      return;
+    }
+
+    // Collect every student across saved entries + current pooled roster
+    const stuMap = new Map();
+    getDailyPoolRoster(registerDailyDept, registerDailySem).forEach((st) => {
+      stuMap.set(st.id, { id: st.id, roll: st.roll, name: st.name });
+    });
+    entries.forEach((d) => {
+      Object.entries(d.studentsMeta || {}).forEach(([k, m]) => {
+        if (!stuMap.has(k)) stuMap.set(k, { id: k, roll: m.roll || k, name: m.name || k });
+      });
+      Object.keys(d.records || {}).forEach((k) => {
+        if (!stuMap.has(k)) stuMap.set(k, { id: k, roll: k, name: k });
+      });
+    });
+    const students = Array.from(stuMap.values()).sort((a, b) => a.roll.localeCompare(b.roll, undefined, { numeric: true }));
+    const th = state.settings.defaultThreshold || 75;
+
+    const headCols = entries.map((d) => `
+      <th>
+        <button type="button" class="date-col-btn" data-edit-daily="${esc(d.id)}" title="${esc([d.department || 'All Dept', d.semester || 'All Sem', d.notesHeader].filter(Boolean).join(' · '))}">
+          <div>${esc(formatShortDate(d.date))}</div>
+          <div style="font-weight:500;opacity:0.75">${esc(d.semester || 'Day')}</div>
+        </button>
+      </th>
+    `).join('');
+
+    const bodyRows = students.map((st) => {
+      const counts = { P: 0, A: 0, L: 0, E: 0 };
+      const cells = entries.map((d) => {
+        const val = d.records?.[st.id] || 'U';
+        if (counts[val] !== undefined) counts[val] += 1;
+        return `<td><span class="matrix-cell-btn ${val}" style="display:inline-flex;align-items:center;justify-content:center;cursor:default;">${val === 'U' ? '—' : val}</span></td>`;
+      }).join('');
+      const rate = computeRateFromCounts(counts);
+      const badge = eligibilityBadge(rate, th);
+      return `
+        <tr>
+          <td class="sticky-col">
+            <div style="font-weight:600">${esc(st.name)}</div>
+            <div style="font-size:11px;color:var(--text-muted)">${esc(st.roll)}</div>
+          </td>
+          ${cells}
+          <td><strong>${counts.P + counts.L}</strong>/${counts.P + counts.A + counts.L}</td>
+          <td><span class="badge ${badge.cls}">${rate !== null ? rate.toFixed(1) + '%' : '—'}</span></td>
+        </tr>
+      `;
+    }).join('');
+
+    const logCards = [...entries].reverse().map((d) => {
+      const counts = { P: 0, A: 0, L: 0, E: 0 };
+      Object.values(d.records || {}).forEach((v) => { if (counts[v] !== undefined) counts[v] += 1; });
+      const rate = computeRateFromCounts(counts);
+      const label = [d.department || 'All Departments', d.semester || 'All Semesters'].join(' · ');
+      return `
+        <div class="session-row-card">
+          <div>
+            <strong>${esc(formatLongDate(d.date))}</strong>
+            <div class="muted-meta">${esc(label)}${d.notesHeader ? ' — ' + esc(d.notesHeader) : ''}</div>
+          </div>
+          <div class="session-row-stats">
+            <span class="badge badge-success">${counts.P} P</span>
+            <span class="badge badge-danger">${counts.A} A</span>
+            <span class="badge badge-warning">${counts.L} L</span>
+            <span class="badge badge-info">${counts.E} E</span>
+            <strong class="tabular" style="min-width:52px;text-align:right">${rate !== null ? rate.toFixed(1) + '%' : '—'}</strong>
+            <button type="button" class="btn btn-secondary btn-sm" data-edit-daily="${esc(d.id)}">${canEditDaily(d.department, d.semester) ? 'Edit' : 'View'}</button>
+            ${isFaculty() ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--absent)" data-delete-daily="${esc(d.id)}">Delete</button>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    dailyEl.innerHTML = `
+      <div class="matrix-wrap" style="margin-bottom:18px;">
+        <table class="matrix-table">
+          <thead>
+            <tr>
+              <th class="sticky-col">Student</th>
+              ${headCols}
+              <th>Days Att/Tot</th>
+              <th>Day %</th>
+            </tr>
+          </thead>
+          <tbody>${bodyRows}</tbody>
+        </table>
+      </div>
+      <div class="sessions-list">${logCards}</div>
+    `;
+  }
+
+  function exportDayAttendanceCsv() {
+    const entries = getDailyRecordsFiltered(registerDailyDept, registerDailySem);
+    if (!entries.length) { toast('No Day Attendance records to export.', 'info'); return; }
+    const stuMap = new Map();
+    getDailyPoolRoster(registerDailyDept, registerDailySem).forEach((st) => stuMap.set(st.id, st));
+    entries.forEach((d) => {
+      Object.entries(d.studentsMeta || {}).forEach(([k, m]) => { if (!stuMap.has(k)) stuMap.set(k, { id: k, roll: m.roll || k, name: m.name || k }); });
+    });
+    const students = Array.from(stuMap.values()).sort((a, b) => a.roll.localeCompare(b.roll, undefined, { numeric: true }));
+    const header = ['Roll No', 'Student Name', ...entries.map((d) => `${d.date} (${d.semester || 'Day'})`), 'Days Present', 'Days Late', 'Days Excused', 'Days Absent', 'Day Attendance %'];
+    const rows = students.map((st) => {
+      const counts = { P: 0, A: 0, L: 0, E: 0 };
+      const marks = entries.map((d) => {
+        const v = d.records?.[st.id] || '';
+        if (counts[v] !== undefined) counts[v] += 1;
+        return v;
+      });
+      const rate = computeRateFromCounts(counts);
+      return [st.roll, st.name, ...marks, counts.P, counts.L, counts.E, counts.A, rate !== null ? rate.toFixed(1) : ''];
+    });
+    const csv = [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+    downloadFile('main_day_attendance.csv', csv, 'text/csv;charset=utf-8;');
+    toast('Exported Day Attendance CSV.', 'success');
+  }
+
   function renderRegister() {
+    const isDaily = registerSubView === 'daily';
+    $('#registerCourseSelect')?.classList.toggle('hidden', isDaily);
+    $('#registerDailyDeptFilter')?.classList.toggle('hidden', !isDaily);
+    $('#registerDailySemFilter')?.classList.toggle('hidden', !isDaily);
+    const matrixEl = $('#registerMatrixContainer');
+    const logEl = $('#registerSessionsContainer');
+    const dailyEl = $('#registerDailyContainer');
+    matrixEl.classList.toggle('hidden', registerSubView !== 'matrix');
+    logEl.classList.toggle('hidden', registerSubView !== 'sessions');
+    dailyEl?.classList.toggle('hidden', !isDaily);
+
+    if (isDaily) {
+      renderDailyRegister();
+      return;
+    }
+
     const courseId = $('#registerCourseSelect').value || state.activeCourseId || state.courses[0]?.id;
     const course = getCourse(courseId);
     if (!course) {
-      $('#registerMatrixContainer').innerHTML = `<div class="empty-state"><strong>No course selected</strong>Add a course first to view its register.</div>`;
-      $('#registerSessionsContainer').innerHTML = '';
+      matrixEl.innerHTML = `<div class="empty-state"><strong>No course selected</strong>Add a course first to view its register.</div>`;
+      logEl.innerHTML = '';
       return;
     }
 
@@ -1518,11 +1888,6 @@
     const roster = getRoster(course.id);
     const sessions = getCourseSessions(course.id);
     const th = getCourseThreshold(course);
-
-    const matrixEl = $('#registerMatrixContainer');
-    const logEl = $('#registerSessionsContainer');
-    matrixEl.classList.toggle('hidden', registerSubView !== 'matrix');
-    logEl.classList.toggle('hidden', registerSubView !== 'sessions');
 
     if (!sessions.length) {
       const msg = `<div class="empty-state"><strong>No sessions recorded yet</strong>Take attendance for ${esc(course.code)} to populate this register.</div>`;
@@ -2517,6 +2882,7 @@
       state.studentsByCourse = remote.studentsByCourse;
       state.courseEditorsByCourse = remote.courseEditorsByCourse;
       state.sessions = remote.sessions;
+      state.dailyAttendance = Array.isArray(remote.dailyAttendance) ? remote.dailyAttendance : [];
       if (!state.activeCourseId || !getCourse(state.activeCourseId)) {
         state.activeCourseId = state.courses[0]?.id || null;
       }
@@ -2608,6 +2974,11 @@
     });
     const applyTakeFilterSelection = () => {
       syncShellLabels();
+      if (takeMode === 'main') {
+        loadDailyIntoDraft($('#takeDateInput').value || draft.date || getTodayISO(), takeDeptFilter, takeSemesterFilter);
+        renderTakeAttendance();
+        return;
+      }
       const filtered = state.courses.filter((c) => {
         if (takeDeptFilter !== 'all' && (c.department || '') !== takeDeptFilter) return false;
         if (takeSemesterFilter !== 'all' && (c.semester || '') !== takeSemesterFilter) return false;
@@ -2816,7 +3187,11 @@
       renderTakeAttendance();
     });
     $('#takeDateInput').addEventListener('change', (e) => {
-      loadSessionIntoDraft(draft.courseId, e.target.value, draft.slot);
+      if (takeMode === 'main') {
+        loadDailyIntoDraft(e.target.value, takeDeptFilter, takeSemesterFilter);
+      } else {
+        loadSessionIntoDraft(draft.courseId, e.target.value, draft.slot);
+      }
       renderTakeAttendance();
     });
     $('#takeSlotSelect').addEventListener('change', (e) => {
@@ -2847,7 +3222,8 @@
     });
 
     $('#markAllPresentBtn').addEventListener('click', () => {
-      if (!canEditAttendance(draft.courseId)) { toast('Only CRs, Faculty, or Admin can mark attendance.', 'error'); return; }
+      const allowed = takeMode === 'main' ? canEditDaily(takeDeptFilter, takeSemesterFilter) : canEditAttendance(draft.courseId);
+      if (!allowed) { toast('Only CRs, Faculty, or Admin can mark attendance.', 'error'); return; }
       getFilteredDraftStudents().forEach((item) => {
         draft.records[item.student.id] = 'P';
       });
@@ -2857,7 +3233,8 @@
       toast('Marked all visible students Present.', 'info');
     });
     $('#markAllAbsentBtn').addEventListener('click', () => {
-      if (!canEditAttendance(draft.courseId)) { toast('Only CRs, Faculty, or Admin can mark attendance.', 'error'); return; }
+      const allowed = takeMode === 'main' ? canEditDaily(takeDeptFilter, takeSemesterFilter) : canEditAttendance(draft.courseId);
+      if (!allowed) { toast('Only CRs, Faculty, or Admin can mark attendance.', 'error'); return; }
       getFilteredDraftStudents().forEach((item) => {
         draft.records[item.student.id] = 'A';
       });
@@ -2867,11 +3244,23 @@
       toast('Marked all visible students Absent.', 'info');
     });
     $('#clearMarksBtn').addEventListener('click', () => {
-      if (!canEditAttendance(draft.courseId)) { toast('Only CRs, Faculty, or Admin can edit attendance.', 'error'); return; }
+      const allowed = takeMode === 'main' ? canEditDaily(takeDeptFilter, takeSemesterFilter) : canEditAttendance(draft.courseId);
+      if (!allowed) { toast('Only CRs, Faculty, or Admin can edit attendance.', 'error'); return; }
       draft.records = {};
       draft.dirty = true;
       renderTakeRows();
       updateTallyBar();
+    });
+    $$('#takeModeToggle .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        takeMode = btn.dataset.takeMode === 'main' ? 'main' : 'subject';
+        if (takeMode === 'main') {
+          loadDailyIntoDraft($('#takeDateInput').value || draft.date || getTodayISO(), takeDeptFilter, takeSemesterFilter);
+        } else if (draft.courseId) {
+          loadSessionIntoDraft(draft.courseId, $('#takeDateInput').value || draft.date || getTodayISO(), getCourse(draft.courseId)?.defaultSlot);
+        }
+        renderTakeAttendance();
+      });
     });
     $('#saveSessionBtn').addEventListener('click', saveCurrentSession);
     $('#focusRollCallBtn').addEventListener('click', openFocusMode);
@@ -2928,10 +3317,46 @@
       });
     });
     $('#exportRegisterCsvBtn').addEventListener('click', () => {
-      exportCourseMatrixCsv($('#registerCourseSelect').value || state.activeCourseId);
+      if (registerSubView === 'daily') exportDayAttendanceCsv();
+      else exportCourseMatrixCsv($('#registerCourseSelect').value || state.activeCourseId);
+    });
+    $('#registerDailyDeptFilter')?.addEventListener('change', (e) => {
+      registerDailyDept = e.target.value;
+      renderRegister();
+    });
+    $('#registerDailySemFilter')?.addEventListener('change', (e) => {
+      registerDailySem = e.target.value;
+      renderRegister();
     });
 
     $('#view-register').addEventListener('click', async (e) => {
+      const editDaily = e.target.closest('[data-edit-daily]');
+      if (editDaily) {
+        const d = (state.dailyAttendance || []).find((x) => x.id === editDaily.dataset.editDaily);
+        if (!d) return;
+        takeMode = 'main';
+        takeDeptFilter = d.department || 'all';
+        takeSemesterFilter = d.semester || 'all';
+        loadDailyIntoDraft(d.date, takeDeptFilter, takeSemesterFilter);
+        syncShellLabels();
+        switchView('take');
+        return;
+      }
+      const delDaily = e.target.closest('[data-delete-daily]');
+      if (delDaily) {
+        if (!isFaculty()) { toast('Only Faculty or Admin can delete Day Attendance.', 'error'); return; }
+        const id = delDaily.dataset.deleteDaily;
+        const d = (state.dailyAttendance || []).find((x) => x.id === id);
+        if (!d || !confirm(`Delete Main Attendance (Day) record for ${formatShortDate(d.date)}?`)) return;
+        if (isCloud()) {
+          try { await backend.deleteDailyAttendance(id); } catch (err) { toast(`Delete failed: ${err.message || err}`, 'error'); return; }
+        }
+        state.dailyAttendance = state.dailyAttendance.filter((x) => x.id !== id);
+        saveState(state);
+        renderRegister();
+        toast('Deleted Day Attendance record.', 'info');
+        return;
+      }
       const cell = e.target.closest('[data-cycle-sid]');
       if (cell) {
         const order = ['P', 'A', 'L', 'E'];

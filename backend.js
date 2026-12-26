@@ -190,13 +190,14 @@
 
   async function fetchAllData() {
     const sb = requireClient();
-    const [settingsRes, deptsRes, coursesRes, studentsRes, sessionsRes, editorsRes] = await Promise.all([
+    const [settingsRes, deptsRes, coursesRes, studentsRes, sessionsRes, editorsRes, dailyRes] = await Promise.all([
       sb.from('app_settings').select('*').eq('id', 1).maybeSingle(),
       sb.from('departments').select('name').order('name', { ascending: true }),
       sb.from('courses').select('*').order('code', { ascending: true }),
       sb.from('students').select('*').order('roll', { ascending: true }),
       sb.from('sessions').select('*').order('date', { ascending: true }),
       sb.from('course_editors').select('id, course_id, user_id, cr_name, department, semester, email, role').order('created_at', { ascending: true }),
+      sb.from('daily_attendance').select('*').order('date', { ascending: true }),
     ]);
 
     if (settingsRes.error) throw settingsRes.error;
@@ -205,6 +206,7 @@
     if (studentsRes.error) throw studentsRes.error;
     if (sessionsRes.error) throw sessionsRes.error;
     if (editorsRes.error) throw editorsRes.error;
+    if (dailyRes.error && dailyRes.error.code !== '42P01') throw dailyRes.error;
 
     const departments = (deptsRes.data || []).map((d) => d.name);
 
@@ -283,7 +285,19 @@
       updatedAt: s.updated_at,
     }));
 
-    return { settings, departments, courses, studentsByCourse, courseEditorsByCourse, sessions };
+    const dailyAttendance = (dailyRes.data || []).map((d) => ({
+      id: d.id,
+      department: d.department || '',
+      semester: d.semester || '',
+      date: d.date,
+      notesHeader: d.notes_header || '',
+      records: d.records || {},
+      notes: d.notes || {},
+      studentsMeta: d.students_meta || {},
+      updatedAt: d.updated_at,
+    }));
+
+    return { settings, departments, courses, studentsByCourse, courseEditorsByCourse, sessions, dailyAttendance };
   }
 
   // ---------------- Mutations ----------------
@@ -397,6 +411,33 @@
   async function deleteSession(sessionId) {
     const sb = requireClient();
     const { error } = await sb.from('sessions').delete().eq('id', sessionId);
+    if (error) throw error;
+  }
+
+  // ---------------- Main Attendance (Day Attendance — separate from subject sessions) ----------------
+  async function upsertDailyAttendance(entry, userId) {
+    const sb = requireClient();
+    const { error } = await sb.from('daily_attendance').upsert(
+      {
+        id: entry.id,
+        department: entry.department || '',
+        semester: entry.semester || '',
+        date: entry.date,
+        notes_header: entry.notesHeader || '',
+        records: entry.records || {},
+        notes: entry.notes || {},
+        students_meta: entry.studentsMeta || {},
+        updated_by: userId || null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'department,semester,date' }
+    );
+    if (error) throw error;
+  }
+
+  async function deleteDailyAttendance(entryId) {
+    const sb = requireClient();
+    const { error } = await sb.from('daily_attendance').delete().eq('id', entryId);
     if (error) throw error;
   }
 
@@ -765,6 +806,8 @@
     deleteStudent,
     upsertSession,
     deleteSession,
+    upsertDailyAttendance,
+    deleteDailyAttendance,
     addCourseEditor,
     removeCourseEditor,
     listProfiles,
