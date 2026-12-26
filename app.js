@@ -52,6 +52,7 @@
   let registerSubView = 'matrix';
   let dashDeptFilter = 'all';
   let takeDeptFilter = 'all';
+  let takeSemesterFilter = 'all';
   let coursesDeptFilter = 'all';
   let manageCourseId = state.activeCourseId || (state.courses[0] && state.courses[0].id) || null;
 
@@ -487,15 +488,31 @@
       }
     });
 
-    // Filter Take Attendance course dropdown by selected department
-    const takeCourses = takeDeptFilter === 'all'
-      ? state.courses
-      : state.courses.filter((c) => (c.department || '') === takeDeptFilter);
+    // Sync Take Attendance Semester filter options (Sem 1-8 + any custom course semesters)
+    const semSel = $('#takeSemesterSelect');
+    if (semSel) {
+      const baseSems = ['Sem 1', 'Sem 2', 'Sem 3', 'Sem 4', 'Sem 5', 'Sem 6', 'Sem 7', 'Sem 8'];
+      const extraSems = state.courses.map((c) => (c.semester || '').trim()).filter((s) => s && !baseSems.includes(s));
+      const allSems = [...baseSems, ...new Set(extraSems)];
+      semSel.innerHTML = `<option value="all">All Semesters</option>` + allSems.map((s) => {
+        const m = s.match(/^Sem\s+(\d+)$/i);
+        return `<option value="${esc(s)}">${m ? 'Semester ' + m[1] : esc(s)}</option>`;
+      }).join('');
+      semSel.value = allSems.includes(takeSemesterFilter) ? takeSemesterFilter : 'all';
+      takeSemesterFilter = semSel.value;
+    }
+
+    // Filter Take Attendance Subject dropdown by selected Department & Semester
+    const takeCourses = state.courses.filter((c) => {
+      if (takeDeptFilter !== 'all' && (c.department || '') !== takeDeptFilter) return false;
+      if (takeSemesterFilter !== 'all' && (c.semester || '') !== takeSemesterFilter) return false;
+      return true;
+    });
     const takeEl = $('#takeCourseSelect');
     if (takeEl) {
       takeEl.innerHTML = takeCourses.length
-        ? takeCourses.map((c) => `<option value="${esc(c.id)}">${esc(c.code)}${c.semester ? ' · ' + esc(c.semester) : ''} — ${esc(c.title)}</option>`).join('')
-        : '<option value="">No courses in this department</option>';
+        ? takeCourses.map((c) => `<option value="${esc(c.id)}">${esc(c.code)} — ${esc(c.title)}${c.semester ? ' (' + esc(c.semester) + ')' : ''}</option>`).join('')
+        : '<option value="">No subjects for this filter</option>';
       if (draft.courseId && takeCourses.some((c) => c.id === draft.courseId)) {
         takeEl.value = draft.courseId;
       }
@@ -898,15 +915,20 @@
 
     const course = getCourse(draft.courseId);
     if (!course) {
+      const hasFilter = takeDeptFilter !== 'all' || takeSemesterFilter !== 'all';
+      const filterDesc = [
+        takeDeptFilter !== 'all' ? `<strong>${esc(takeDeptFilter)}</strong>` : '',
+        takeSemesterFilter !== 'all' ? `<strong>${esc(takeSemesterFilter)}</strong>` : '',
+      ].filter(Boolean).join(' · ');
       $('#sessionStatusBanner').className = 'session-status-banner new';
-      $('#sessionStatusBanner').innerHTML = takeDeptFilter !== 'all'
-        ? `<span>No courses found under <strong>${esc(takeDeptFilter)}</strong>. Pick another department or create a course.</span>`
-        : '<span>No courses found. Create a course first under <strong>Courses &amp; Students</strong>.</span>';
+      $('#sessionStatusBanner').innerHTML = hasFilter
+        ? `<span>No subjects found for ${filterDesc}. Pick another Department/Semester or create a subject.</span>`
+        : '<span>No subjects found. Create a subject first under <strong>Courses &amp; Students</strong>.</span>';
       $('#takeAttendanceBody').innerHTML = '';
       $('#takeEmptyState').classList.remove('hidden');
-      $('#takeEmptyState').innerHTML = takeDeptFilter !== 'all'
-        ? '<strong>No courses in this department</strong>Switch the Department filter or add a course for it.'
-        : '<strong>No course selected</strong>Add a course to start taking classroom attendance.';
+      $('#takeEmptyState').innerHTML = hasFilter
+        ? '<strong>No subjects match this filter</strong>Switch the Department or Semester dropdown, or add a subject under Courses &amp; Students.'
+        : '<strong>No subject selected</strong>Add a subject to start taking classroom attendance.';
       updateTallyBar();
       return;
     }
@@ -2202,12 +2224,13 @@
       dashDeptFilter = e.target.value;
       renderDashboard();
     });
-    $('#takeDeptSelect').addEventListener('change', (e) => {
-      takeDeptFilter = e.target.value;
+    const applyTakeFilterSelection = () => {
       syncShellLabels();
-      const filtered = takeDeptFilter === 'all'
-        ? state.courses
-        : state.courses.filter((c) => (c.department || '') === takeDeptFilter);
+      const filtered = state.courses.filter((c) => {
+        if (takeDeptFilter !== 'all' && (c.department || '') !== takeDeptFilter) return false;
+        if (takeSemesterFilter !== 'all' && (c.semester || '') !== takeSemesterFilter) return false;
+        return true;
+      });
       if (filtered.length) {
         if (!filtered.some((c) => c.id === draft.courseId)) {
           loadSessionIntoDraft(filtered[0].id, $('#takeDateInput').value, filtered[0].defaultSlot);
@@ -2217,6 +2240,14 @@
         draft.courseId = null;
         renderTakeAttendance();
       }
+    };
+    $('#takeDeptSelect').addEventListener('change', (e) => {
+      takeDeptFilter = e.target.value;
+      applyTakeFilterSelection();
+    });
+    $('#takeSemesterSelect').addEventListener('change', (e) => {
+      takeSemesterFilter = e.target.value;
+      applyTakeFilterSelection();
     });
     $('#coursesDeptFilter').addEventListener('change', (e) => {
       coursesDeptFilter = e.target.value;
