@@ -382,9 +382,29 @@
                 </div>
                 <button type="button" class="btn btn-secondary btn-sm" data-goto="settings">Configure Campus GPS</button>
               </div>
-              <div class="verify-launch-grid">
+              <div class="verify-launch-grid verify-launch-grid-dept">
                 <div class="field">
-                  <label for="verifyCourseSelect">Course</label>
+                  <label for="verifyDeptFilter">Department</label>
+                  <select id="verifyDeptFilter" class="select-control">
+                    <option value="all">All Departments</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="verifySemFilter">Semester</label>
+                  <select id="verifySemFilter" class="select-control">
+                    <option value="all">All Semesters</option>
+                    <option value="Sem 1">Semester 1</option>
+                    <option value="Sem 2">Semester 2</option>
+                    <option value="Sem 3">Semester 3</option>
+                    <option value="Sem 4">Semester 4</option>
+                    <option value="Sem 5">Semester 5</option>
+                    <option value="Sem 6">Semester 6</option>
+                    <option value="Sem 7">Semester 7</option>
+                    <option value="Sem 8">Semester 8</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="verifyCourseSelect">Course / Subject</label>
                   <select id="verifyCourseSelect" class="select-control"></select>
                 </div>
                 <div class="field">
@@ -456,7 +476,29 @@
                 <div class="form-stack">
                   <div class="form-row-2">
                     <div class="field">
-                      <label for="stuCheckinCourse">Course *</label>
+                      <label for="stuVerifyDeptFilter">Department</label>
+                      <select id="stuVerifyDeptFilter" class="select-control">
+                        <option value="all">All Departments</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="stuVerifySemFilter">Semester</label>
+                      <select id="stuVerifySemFilter" class="select-control">
+                        <option value="all">All Semesters</option>
+                        <option value="Sem 1">Semester 1</option>
+                        <option value="Sem 2">Semester 2</option>
+                        <option value="Sem 3">Semester 3</option>
+                        <option value="Sem 4">Semester 4</option>
+                        <option value="Sem 5">Semester 5</option>
+                        <option value="Sem 6">Semester 6</option>
+                        <option value="Sem 7">Semester 7</option>
+                        <option value="Sem 8">Semester 8</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="form-row-2">
+                    <div class="field">
+                      <label for="stuCheckinCourse">Course / Subject *</label>
                       <select id="stuCheckinCourse" class="select-control"></select>
                     </div>
                     <div class="field">

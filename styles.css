@@ -2207,6 +2207,9 @@ kbd {
   gap: 14px;
   align-items: end;
 }
+.verify-launch-grid.verify-launch-grid-dept {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .verify-checks {
   justify-content: center;
   gap: 7px;

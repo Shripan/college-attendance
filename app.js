@@ -66,6 +66,10 @@
   let dirFilterSem = 'all';
   let dirSearch = '';
   let aiDeptFilter = 'all';
+  let verifyDeptFilter = 'all';
+  let verifySemFilter = 'all';
+  let stuVerifyDeptFilter = 'all';
+  let stuVerifySemFilter = 'all';
   let aiAuditDate = getTodayISO();
   let aiLastGpsProofs = [];
   let manageCourseId = state.activeCourseId || (state.courses[0] && state.courses[0].id) || null;
@@ -493,7 +497,7 @@
           .join('')
       : '<option value="">No courses yet</option>';
 
-    ['#globalCourseSelect', '#registerCourseSelect', '#reportCourseSelect', '#verifyCourseSelect', '#stuCheckinCourse'].forEach((sel) => {
+    ['#globalCourseSelect', '#registerCourseSelect', '#reportCourseSelect'].forEach((sel) => {
       const el = $(sel);
       if (!el) return;
       el.innerHTML = courseOptions;
@@ -501,6 +505,7 @@
         el.value = state.activeCourseId;
       }
     });
+    syncVerifyCourseSelectors();
 
     // Sync Take Attendance Semester filter options (Sem 1-8 + any custom course semesters)
     const semSel = $('#takeSemesterSelect');
@@ -3927,7 +3932,27 @@
         renderVerifyView();
       });
     });
+    $('#verifyDeptFilter')?.addEventListener('change', (e) => {
+      verifyDeptFilter = e.target.value;
+      syncVerifyCourseSelectors();
+      loadVerifyDeskData();
+    });
+    $('#verifySemFilter')?.addEventListener('change', (e) => {
+      verifySemFilter = e.target.value;
+      syncVerifyCourseSelectors();
+      loadVerifyDeskData();
+    });
     $('#verifyCourseSelect').addEventListener('change', loadVerifyDeskData);
+    $('#stuVerifyDeptFilter')?.addEventListener('change', (e) => {
+      stuVerifyDeptFilter = e.target.value;
+      syncVerifyCourseSelectors();
+      populateStudentCheckinRoster();
+    });
+    $('#stuVerifySemFilter')?.addEventListener('change', (e) => {
+      stuVerifySemFilter = e.target.value;
+      syncVerifyCourseSelectors();
+      populateStudentCheckinRoster();
+    });
     $('#stuCheckinCourse').addEventListener('change', populateStudentCheckinRoster);
 
     $('#startCheckinBtn').addEventListener('click', async () => {
@@ -4111,7 +4136,7 @@
 
       // Burn anti-spoof live watermark strip across bottom of image
       const course = getCourse($('#stuCheckinCourse').value);
-      const stu = getRoster($('#stuCheckinCourse').value).find((s) => s.id === $('#stuCheckinStudent').value);
+      const stu = getMergedRosterForCourse($('#stuCheckinCourse').value).find((s) => s.id === $('#stuCheckinStudent').value);
       const code = $('#stuCheckinCode').value.trim() || '------';
       const ts = new Date().toLocaleString();
       const distTxt = stuCapture.distanceM !== null ? `${formatDist(stuCapture.distanceM)}` : 'GPS N/A';
@@ -4155,8 +4180,26 @@
         toast('Select your course, your name, and enter the 6-digit code.', 'error');
         return;
       }
-      const stu = getRoster(courseId).find((s) => s.id === studentId);
+      const stuList = getMergedRosterForCourse(courseId);
+      let stu = stuList.find((s) => s.id === studentId);
       if (!stu) { toast('Student not found in roster.', 'error'); return; }
+      // Ensure directory students exist in course roster before saving check-in proof (FK safe)
+      if (stu.fromDirectory) {
+        const enrolledStu = { id: createId('stu'), roll: stu.roll, name: stu.name, email: stu.email || '', year: stu.year || '' };
+        if (isCloud()) {
+          try {
+            await backend.upsertStudent(courseId, enrolledStu);
+          } catch (err) {
+            // If non-faculty/student RLS blocks auto-enroll, surface a clear note
+            toast(`Note: Ask Faculty/Admin to enroll ${stu.roll} in this course roster first.`, 'error');
+            return;
+          }
+        }
+        if (!state.studentsByCourse[courseId]) state.studentsByCourse[courseId] = [];
+        state.studentsByCourse[courseId].push(enrolledStu);
+        saveState(state);
+        stu = enrolledStu;
+      }
 
       let targetSes = null;
       if (isCloud()) {
@@ -4204,7 +4247,7 @@
         id: createId('sub'),
         checkinSessionId: targetSes.id,
         courseId,
-        studentId,
+        studentId: stu.id,
         studentRoll: stu.roll,
         studentName: stu.name,
         lat: stuCapture.lat,
@@ -4224,7 +4267,7 @@
           await backend.submitCheckin(submission, auth.user.id);
         } else {
           if (!Array.isArray(state.checkinSubmissions)) state.checkinSubmissions = [];
-          const dupIdx = state.checkinSubmissions.findIndex((x) => x.checkinSessionId === targetSes.id && x.studentId === studentId);
+          const dupIdx = state.checkinSubmissions.findIndex((x) => x.checkinSessionId === targetSes.id && x.studentId === stu.id);
           if (dupIdx !== -1) state.checkinSubmissions[dupIdx] = submission;
           else state.checkinSubmissions.unshift(submission);
           saveState(state);
@@ -4914,17 +4957,95 @@
     }
   }
 
+  function getMergedRosterForCourse(courseId) {
+    const course = getCourse(courseId);
+    const enrolled = getRoster(courseId);
+    if (!course) return enrolled;
+    const seenRolls = new Set(enrolled.map((s) => (s.roll || '').trim().toLowerCase()));
+    const extras = (state.studentDirectory || [])
+      .filter((st) => {
+        if (course.department && st.department && st.department !== course.department) return false;
+        if (course.semester && st.semester && st.semester !== course.semester) return false;
+        return !seenRolls.has((st.roll || '').trim().toLowerCase());
+      })
+      .map((st) => ({
+        id: st.id,
+        roll: st.roll,
+        name: st.name,
+        email: st.email || '',
+        year: st.semester || '',
+        fromDirectory: true,
+      }));
+    return [...enrolled, ...extras].sort((a, b) => a.roll.localeCompare(b.roll, undefined, { numeric: true }));
+  }
+
+  function formatCourseOptionLabel(c) {
+    const meta = [c.department, c.semester].filter(Boolean).join(' · ');
+    return `${c.code} — ${c.title}${meta ? ' (' + meta + ')' : ''}`;
+  }
+
+  function syncVerifyCourseSelectors() {
+    const allDepts = getAllDepartments();
+    const baseSems = ['Sem 1', 'Sem 2', 'Sem 3', 'Sem 4', 'Sem 5', 'Sem 6', 'Sem 7', 'Sem 8'];
+    const extraSems = state.courses.map((c) => (c.semester || '').trim()).filter((s) => s && !baseSems.includes(s));
+    const allSems = [...baseSems, ...new Set(extraSems)];
+    const deptHtml = `<option value="all">All Departments</option>` + allDepts.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+    const semHtml = `<option value="all">All Semesters</option>` + allSems.map((s) => {
+      const m = s.match(/^Sem\s+(\d+)$/i);
+      return `<option value="${esc(s)}">${m ? 'Semester ' + m[1] : esc(s)}</option>`;
+    }).join('');
+
+    // Desk filters + course selector
+    const vd = $('#verifyDeptFilter');
+    const vs = $('#verifySemFilter');
+    const vc = $('#verifyCourseSelect');
+    if (vd) { vd.innerHTML = deptHtml; vd.value = allDepts.includes(verifyDeptFilter) ? verifyDeptFilter : 'all'; verifyDeptFilter = vd.value; }
+    if (vs) { vs.innerHTML = semHtml; vs.value = allSems.includes(verifySemFilter) ? verifySemFilter : 'all'; verifySemFilter = vs.value; }
+    if (vc) {
+      const prev = vc.value;
+      const filtered = state.courses.filter((c) => {
+        if (verifyDeptFilter !== 'all' && (c.department || '') !== verifyDeptFilter) return false;
+        if (verifySemFilter !== 'all' && (c.semester || '') !== verifySemFilter) return false;
+        return true;
+      });
+      vc.innerHTML = filtered.length
+        ? filtered.map((c) => `<option value="${esc(c.id)}">${esc(formatCourseOptionLabel(c))}</option>`).join('')
+        : '<option value="">No courses for this filter</option>';
+      if (filtered.some((c) => c.id === prev)) vc.value = prev;
+      else if (state.activeCourseId && filtered.some((c) => c.id === state.activeCourseId)) vc.value = state.activeCourseId;
+    }
+
+    // Student check-in filters + course selector
+    const sd = $('#stuVerifyDeptFilter');
+    const ss = $('#stuVerifySemFilter');
+    const sc = $('#stuCheckinCourse');
+    if (sd) { sd.innerHTML = deptHtml; sd.value = allDepts.includes(stuVerifyDeptFilter) ? stuVerifyDeptFilter : 'all'; stuVerifyDeptFilter = sd.value; }
+    if (ss) { ss.innerHTML = semHtml; ss.value = allSems.includes(stuVerifySemFilter) ? stuVerifySemFilter : 'all'; stuVerifySemFilter = ss.value; }
+    if (sc) {
+      const prevS = sc.value;
+      const filteredS = state.courses.filter((c) => {
+        if (stuVerifyDeptFilter !== 'all' && (c.department || '') !== stuVerifyDeptFilter) return false;
+        if (stuVerifySemFilter !== 'all' && (c.semester || '') !== stuVerifySemFilter) return false;
+        return true;
+      });
+      sc.innerHTML = filteredS.length
+        ? filteredS.map((c) => `<option value="${esc(c.id)}">${esc(formatCourseOptionLabel(c))}</option>`).join('')
+        : '<option value="">No courses for this filter</option>';
+      if (filteredS.some((c) => c.id === prevS)) sc.value = prevS;
+      else if (state.activeCourseId && filteredS.some((c) => c.id === state.activeCourseId)) sc.value = state.activeCourseId;
+    }
+  }
+
   function populateStudentCheckinRoster() {
     const cid = $('#stuCheckinCourse')?.value;
     const sel = $('#stuCheckinStudent');
     if (!sel) return;
-    const roster = cid ? getRoster(cid) : [];
+    const roster = cid ? getMergedRosterForCourse(cid) : [];
     sel.innerHTML = roster.length
       ? roster
-          .sort((a, b) => a.roll.localeCompare(b.roll, undefined, { numeric: true }))
-          .map((st) => `<option value="${esc(st.id)}">${esc(st.roll)} — ${esc(st.name)}</option>`)
+          .map((st) => `<option value="${esc(st.id)}">${esc(st.roll)} — ${esc(st.name)}${st.fromDirectory ? ' (Directory)' : ''}</option>`)
           .join('')
-      : '<option value="">No students enrolled in this course</option>';
+      : '<option value="">No students found — add students in Settings or Courses</option>';
     // Auto-match signed-in user email if found
     if (auth.user?.email) {
       const match = roster.find((st) => (st.email || '').toLowerCase() === auth.user.email.toLowerCase());
@@ -5037,6 +5158,7 @@
 
   async function renderVerifyView() {
     updateVerifyGeofencePill();
+    syncVerifyCourseSelectors();
     const canDesk = !isCloud() || isFaculty() || auth.crCourseIds.length > 0;
     if (!canDesk && verifyTab === 'desk') verifyTab = 'student';
 
