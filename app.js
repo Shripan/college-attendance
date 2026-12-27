@@ -282,8 +282,93 @@
     return Number(course?.threshold || state.settings.defaultThreshold || 75);
   }
 
-  function getRoster(courseId) {
+  function getEnrolledRoster(courseId) {
     return state.studentsByCourse[courseId] || [];
+  }
+
+  function findDirectoryStudentByRoll(roll, dept) {
+    const target = String(roll || '').trim().toLowerCase();
+    if (!target) return null;
+    const list = state.studentDirectory || [];
+    if (dept) {
+      const exact = list.find((d) => (d.roll || '').trim().toLowerCase() === target && (!d.department || d.department === dept));
+      if (exact) return exact;
+    }
+    return list.find((d) => (d.roll || '').trim().toLowerCase() === target) || null;
+  }
+
+  function getRoster(courseId) {
+    const enrolled = getEnrolledRoster(courseId);
+    const course = getCourse(courseId);
+    if (!course || !Array.isArray(state.studentDirectory) || !state.studentDirectory.length) {
+      return enrolled;
+    }
+    const seenRolls = new Set();
+    const merged = enrolled.map((st) => {
+      const rk = (st.roll || '').trim().toLowerCase();
+      if (rk) seenRolls.add(rk);
+      const dir = findDirectoryStudentByRoll(st.roll, course.department);
+      if (dir && (!st.gender || !st.caste)) {
+        return { ...st, gender: st.gender || dir.gender || '', caste: st.caste || dir.caste || '' };
+      }
+      return st;
+    });
+    state.studentDirectory.forEach((st) => {
+      if (course.department && st.department && st.department.toLowerCase() !== course.department.toLowerCase()) return;
+      if (course.semester && st.semester && st.semester !== course.semester) return;
+      const rk = (st.roll || '').trim().toLowerCase();
+      if (!rk || seenRolls.has(rk)) return;
+      seenRolls.add(rk);
+      merged.push({
+        id: st.id,
+        roll: st.roll,
+        name: st.name,
+        email: st.email || '',
+        year: st.semester || '',
+        gender: st.gender || '',
+        caste: st.caste || '',
+        fromDirectory: true,
+      });
+    });
+    return merged;
+  }
+
+  async function syncDirectoryToCourse(course) {
+    if (!course || !Array.isArray(state.studentDirectory) || !state.studentDirectory.length) return 0;
+    const enrolled = getEnrolledRoster(course.id);
+    const existingRolls = new Set(enrolled.map((s) => (s.roll || '').trim().toLowerCase()));
+    const toAdd = [];
+    state.studentDirectory.forEach((st) => {
+      if (course.department && st.department && st.department.toLowerCase() !== course.department.toLowerCase()) return;
+      if (course.semester && st.semester && st.semester !== course.semester) return;
+      const rk = (st.roll || '').trim().toLowerCase();
+      if (!rk || existingRolls.has(rk)) return;
+      existingRolls.add(rk);
+      const slug = rk.replace(/[^a-z0-9]/g, '');
+      toAdd.push({
+        id: `stu_${course.id}_${slug || Date.now().toString(36)}`,
+        roll: st.roll,
+        name: st.name,
+        email: st.email || '',
+        year: st.semester || course.semester || '',
+      });
+    });
+    if (!toAdd.length) return 0;
+    if (isCloud() && isFaculty()) {
+      await backend.bulkInsertStudents(course.id, toAdd);
+    }
+    if (!state.studentsByCourse[course.id]) state.studentsByCourse[course.id] = [];
+    state.studentsByCourse[course.id].push(...toAdd);
+    return toAdd.length;
+  }
+
+  async function syncDirectoryToAllCourses() {
+    let total = 0;
+    for (const c of state.courses) {
+      total += await syncDirectoryToCourse(c);
+    }
+    saveState(state);
+    return total;
   }
 
   function getCourseSessions(courseId, fromDate, toDate) {
@@ -1324,6 +1409,34 @@
       toast('Only Faculty or an assigned Class CR can save attendance for this course.', 'error');
       return;
     }
+    // Auto-enroll any directory students marked in this session so Supabase/local IDs stay consistent
+    const pendingDir = getRoster(draft.courseId).filter((s) => s.fromDirectory);
+    if (pendingDir.length) {
+      try {
+        const added = await syncDirectoryToCourse(getCourse(draft.courseId));
+        if (added > 0) {
+          // Remap draft.records & draft.notes from dir id -> enrolled stu id
+          const enrolledNow = getEnrolledRoster(draft.courseId);
+          pendingDir.forEach((ds) => {
+            const match = enrolledNow.find((e) => (e.roll || '').toLowerCase() === (ds.roll || '').toLowerCase());
+            if (!match) return;
+            if (draft.records[ds.id] !== undefined) {
+              draft.records[match.id] = draft.records[ds.id];
+              delete draft.records[ds.id];
+            }
+            if (draft.notes[ds.id] !== undefined) {
+              draft.notes[match.id] = draft.notes[ds.id];
+              delete draft.notes[ds.id];
+            }
+          });
+          saveState(state);
+        }
+      } catch (err) {
+        toast(`Could not sync directory students to course: ${err.message || err}`, 'error');
+        return;
+      }
+    }
+
     const roster = getRoster(draft.courseId);
     if (!roster.length) {
       toast('Add students to this course before saving attendance.', 'error');
@@ -2116,13 +2229,15 @@
         const roleTag = isCr
           ? `<span class="inline-role-badge cr" title="Class CR for this course">CR</span>`
           : `<span class="inline-role-badge student">Student</span>`;
+        const demoMeta = [st.gender, st.caste].filter(Boolean).join(' · ');
+        const dirTag = st.fromDirectory ? ` <span class="badge badge-info" style="font-size:10px;padding:1px 6px;">Directory</span>` : '';
         const crToggleBtn = fac && st.email
           ? `<button class="btn btn-ghost btn-sm" style="color:${isCr ? 'var(--late)' : 'var(--accent-text)'}" data-toggle-cr="${esc(st.id)}">${isCr ? 'Remove CR' : 'Make CR'}</button>`
           : '';
         return `
           <tr>
             <td class="col-roll">${esc(st.roll)}</td>
-            <td><strong>${esc(st.name)}</strong>${roleTag}</td>
+            <td><strong>${esc(st.name)}</strong>${roleTag}${dirTag}${demoMeta ? `<div style="font-size:11px;color:var(--text-muted);">${esc(demoMeta)}</div>` : ''}</td>
             <td style="color:var(--text-muted)">${esc(st.email || '—')}</td>
             <td class="tabular">${stats.rate !== null ? `${stats.P + stats.L}/${stats.P + stats.A + stats.L} (${stats.rate.toFixed(0)}%)` : '—'}</td>
             <td><span class="badge ${badge.cls}">${badge.label}</span></td>
@@ -3202,13 +3317,15 @@
       if (!state.studentsByCourse[newCourse.id]) state.studentsByCourse[newCourse.id] = [];
       if (!state.courseEditorsByCourse[newCourse.id]) state.courseEditorsByCourse[newCourse.id] = [];
       if (!state.activeCourseId) state.activeCourseId = newCourse.id;
+      let autoEnrolled = 0;
+      try { autoEnrolled = await syncDirectoryToCourse(newCourse); } catch { /* non-blocking */ }
       saveState(state);
       $('#subCodeInput').value = '';
       $('#subTitleInput').value = '';
       $('#subFacultyInput').value = '';
       syncShellLabels();
       renderSettings();
-      toast(`Added "${title}" (${semester}) under ${department}.`, 'success');
+      toast(`Added "${title}" (${semester}) under ${department}${autoEnrolled ? ` and linked ${autoEnrolled} student(s)` : ''}.`, 'success');
     });
     $('#settingsSubjectsList')?.addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-remove-setting-subject]');
@@ -3289,14 +3406,36 @@
         }
       }
       state.studentDirectory.push(newStudent);
+      // Auto-sync into every existing course matching this Department & Semester
+      let syncedCourses = 0;
+      for (const c of state.courses) {
+        if (c.department && c.department.toLowerCase() !== department.toLowerCase()) continue;
+        if (c.semester && c.semester !== semester) continue;
+        try {
+          const added = await syncDirectoryToCourse(c);
+          if (added > 0) syncedCourses += 1;
+        } catch { /* non-blocking; shown via merged getRoster */ }
+      }
       saveState(state);
       $('#dirRollInput').value = '';
       $('#dirNameInput').value = '';
       $('#dirGenderSelect').value = '';
       $('#dirCasteSelect').value = '';
+      syncShellLabels();
       renderSettings();
       if (takeMode === 'main') renderTakeAttendance();
-      toast(`Added ${roll} — ${name} to ${department}.`, 'success');
+      toast(`Added ${roll} — ${name} to ${department}${syncedCourses ? ` & synced to ${syncedCourses} subject(s)` : ''}.`, 'success');
+    });
+    $('#syncDirToCoursesBtn')?.addEventListener('click', async () => {
+      if (isCloud() && !isAdmin()) { toast('Admin only.', 'error'); return; }
+      try {
+        const added = await syncDirectoryToAllCourses();
+        syncShellLabels();
+        renderSettings();
+        toast(added ? `Synced ${added} student enrollment(s) across matching courses!` : 'All directory students are already linked to matching courses.', 'success');
+      } catch (err) {
+        toast(`Sync failed: ${err.message || err}`, 'error');
+      }
     });
     $('#settingsStudentsBody')?.addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-remove-dir-student]');
@@ -3630,7 +3769,7 @@
           return;
         }
       }
-      state.studentsByCourse[manageCourseId] = [...getRoster(manageCourseId), ...parsed];
+      state.studentsByCourse[manageCourseId] = [...getEnrolledRoster(manageCourseId), ...parsed];
       saveState(state);
       $('#bulkImportModal').classList.add('hidden');
       renderCoursesView();
@@ -3737,6 +3876,10 @@
         if (!isFaculty()) return;
         const sid = delBtn.dataset.deleteStudent;
         const st = getRoster(manageCourseId).find((s) => s.id === sid);
+        if (st?.fromDirectory) {
+          toast('Remove this student from Settings → Student Directory.', 'info');
+          return;
+        }
         if (st && confirm(`Remove ${st.name} (${st.roll}) from this course?`)) {
           if (isCloud()) {
             try {
@@ -3746,7 +3889,7 @@
               return;
             }
           }
-          state.studentsByCourse[manageCourseId] = getRoster(manageCourseId).filter((s) => s.id !== sid);
+          state.studentsByCourse[manageCourseId] = getEnrolledRoster(manageCourseId).filter((s) => s.id !== sid);
           saveState(state);
           renderCoursesView();
           toast('Student removed.', 'info');
@@ -3807,7 +3950,9 @@
         state.courseEditorsByCourse[targetCourse.id] = [];
         manageCourseId = targetCourse.id;
         if (!state.activeCourseId) state.activeCourseId = targetCourse.id;
-        toast(`Added ${targetCourse.code}.`, 'success');
+        let linked = 0;
+        try { linked = await syncDirectoryToCourse(targetCourse); } catch { /* non-blocking */ }
+        toast(`Added ${targetCourse.code}${linked ? ` & linked ${linked} student(s) from Directory` : ''}.`, 'success');
       }
       saveState(state);
       $('#courseModal').classList.add('hidden');
@@ -3826,10 +3971,11 @@
         email: $('#studentEmailInput').value.trim(),
         year: $('#studentYearInput').value.trim(),
       };
-      const roster = getRoster(manageCourseId);
+      const roster = getEnrolledRoster(manageCourseId);
       let targetStudent;
       if (editId) {
         const existing = roster.find((s) => s.id === editId);
+        if (!existing) { toast('Edit this student under Settings → Student Directory.', 'info'); return; }
         targetStudent = { ...existing, ...data };
       } else {
         if (roster.some((s) => s.roll.toLowerCase() === data.roll.toLowerCase())) {
@@ -4958,25 +5104,7 @@
   }
 
   function getMergedRosterForCourse(courseId) {
-    const course = getCourse(courseId);
-    const enrolled = getRoster(courseId);
-    if (!course) return enrolled;
-    const seenRolls = new Set(enrolled.map((s) => (s.roll || '').trim().toLowerCase()));
-    const extras = (state.studentDirectory || [])
-      .filter((st) => {
-        if (course.department && st.department && st.department !== course.department) return false;
-        if (course.semester && st.semester && st.semester !== course.semester) return false;
-        return !seenRolls.has((st.roll || '').trim().toLowerCase());
-      })
-      .map((st) => ({
-        id: st.id,
-        roll: st.roll,
-        name: st.name,
-        email: st.email || '',
-        year: st.semester || '',
-        fromDirectory: true,
-      }));
-    return [...enrolled, ...extras].sort((a, b) => a.roll.localeCompare(b.roll, undefined, { numeric: true }));
+    return getRoster(courseId).sort((a, b) => a.roll.localeCompare(b.roll, undefined, { numeric: true }));
   }
 
   function formatCourseOptionLabel(c) {
