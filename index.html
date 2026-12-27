@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Easy Roll — College Classroom Attendance</title>
   <meta name="description" content="College classroom attendance tracker with Faculty & Class CR permissions, Supabase cloud sync, and live GPS + camera verification." />
-  <meta name="theme-color" content="#3730a3" />
+  <meta name="theme-color" content="#6d28d9" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -16,8 +16,9 @@
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="aurora.css" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -167,6 +168,32 @@
 
         <!-- VIEW: DASHBOARD -->
         <section class="view active" id="view-dashboard" aria-label="Dashboard">
+          <div class="aurora-hero">
+            <div class="aurora-hero-copy">
+              <div class="aurora-hero-kicker">✨ Easy Roll · Smart Attendance</div>
+              <h2>Fresh, fast attendance for every class.</h2>
+              <p>Mark daily campus presence, verify GPS + live selfie check-ins, and spot shortage risks with Google AI in one tap.</p>
+            </div>
+            <div class="aurora-quick-actions">
+              <button type="button" class="aurora-action-tile" data-goto="take">
+                <span class="aurora-action-dot">✅</span>
+                <span>Take Roll Call</span>
+              </button>
+              <button type="button" class="aurora-action-tile" data-goto="verify">
+                <span class="aurora-action-dot">📍</span>
+                <span>GPS Verify</span>
+              </button>
+              <button type="button" class="aurora-action-tile" data-goto="ai">
+                <span class="aurora-action-dot">✨</span>
+                <span>AI Oversight</span>
+              </button>
+              <button type="button" class="aurora-action-tile" data-goto="register">
+                <span class="aurora-action-dot">📊</span>
+                <span>Day Register</span>
+              </button>
+            </div>
+          </div>
+
           <div class="kpi-grid" id="dashboardKpis"></div>
 
           <div class="dashboard-grid">
